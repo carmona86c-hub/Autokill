@@ -8,7 +8,7 @@
      (tendencia, retroceso, ruptura), con el riesgo repartido y vigilados uno a uno en vivo.
    Funciona en el servidor 24/7 (y en el dispositivo si no hay servidor). Gate EU para cripto, Alpaca para bolsa.
    ===================================================================================== */
-const PF_VER=1;
+const PF_VER=2; /* v2: 4 h con ~5 años de historia (más operaciones → pruebas con más poder) */
 const PF_MK=[
   {k:'BN:BTCUSDT',n:'Bitcoin'},{k:'BN:ETHUSDT',n:'Ethereum'},{k:'BN:SOLUSDT',n:'Solana'},{k:'BN:XRPUSDT',n:'XRP'},
   {k:'AL:SPY',n:'S&P 500 (SPY)'},{k:'AL:QQQ',n:'Nasdaq 100 (QQQ)'},{k:'AL:GLD',n:'Oro (GLD)'},{k:'AL:SH',n:'S&P 500 inverso (SH)'}];
@@ -123,10 +123,11 @@ function pfRobust(s,bars,k){
 }
 
 /* ---------- datos: historia de unos 2 años y actualización ---------- */
+const PF_DAYS=tf=>tf==='4h'?1825:730; /* 4 h: unos 5 años; 1 h: unos 2 años */
 const pfSleep=ms=>new Promise(r=>setTimeout(r,ms));
 async function pfFetchBN(k,tf,from){
   const sym=k.slice(3),ms=TF_MS[tf],out=[];let st=from;
-  for(let g=0;g<40&&st<Date.now()-ms;g++){
+  for(let g=0;g<60&&st<Date.now()-ms;g++){
     const r=await jget(`/api/v3/klines?symbol=${sym}&interval=${tf}&startTime=${Math.floor(st)}&limit=1000`);
     if(!Array.isArray(r)||!r.length)break;
     for(const x of r)if(+x[6]<Date.now())out.push({t:+x[0],o:+x[1],h:+x[2],l:+x[3],c:+x[4]});
@@ -137,7 +138,7 @@ async function pfFetchBN(k,tf,from){
 /* bolsa: barras de 1 h de Alpaca (solo la sesión normal); las de 4 h se forman con ellas: 9:30-13:30 y 13:30-16:00 (hora de Nueva York) */
 async function pfFetchAL(k,from){
   const sym=k.slice(3),out=[];let tok=null;
-  for(let g=0;g<30;g++){
+  for(let g=0;g<60;g++){
     const r=await alData(`/v2/stocks/${sym}/bars?timeframe=1Hour&feed=iex&adjustment=all&limit=10000&start=${new Date(from).toISOString()}${tok?'&page_token='+encodeURIComponent(tok):''}`);
     for(const b of (r&&r.bars)||[]){const t=Date.parse(b.t);if(t+3600e3<=Date.now()&&sessOpen('us',t+59*60e3))out.push({t,o:+b.o,h:+b.h,l:+b.l,c:+b.c});}
     tok=r&&r.next_page_token;if(!tok)break;await pfSleep(300);
@@ -157,11 +158,11 @@ async function pfLoad(k,full){
   const H=PFH[k]||(PFH[k]={}),now=Date.now();
   if(k.startsWith('AL:')){
     if(typeof alData!=='function')throw new Error('sin datos de Alpaca en este dispositivo');
-    const have=H.h1||[],from=full||!have.length?now-730*864e5:have[have.length-1].t-2*86400e3;
+    const have=H.h1||[],from=full||!have.length?now-PF_DAYS('4h')*864e5:have[have.length-1].t-2*86400e3;
     const nw=await pfFetchAL(k,from),m=new Map((full?[]:have).map(b=>[b.t,b]));nw.forEach(b=>m.set(b.t,b));
-    H.h1=[...m.values()].sort((x,y)=>x.t-y.t);H['1h']=H.h1;H['4h']=pfAgg4(H.h1);
+    H.h1=[...m.values()].sort((x,y)=>x.t-y.t);H['1h']=H.h1.filter(b=>b.t>=now-PF_DAYS('1h')*864e5);H['4h']=pfAgg4(H.h1);
   }else for(const tf of PF_TF){
-    const have=H[tf]||[],from=full||!have.length?now-730*864e5:have[have.length-1].t-3*TF_MS[tf];
+    const have=H[tf]||[],from=full||!have.length?now-PF_DAYS(tf)*864e5:have[have.length-1].t-3*TF_MS[tf];
     const nw=await pfFetchBN(k,tf,from),m=new Map((full?[]:have).map(b=>[b.t,b]));nw.forEach(b=>m.set(b.t,b));
     H[tf]=[...m.values()].sort((x,y)=>x.t-y.t);
   }
@@ -184,7 +185,7 @@ async function pfValidate(why){
     for(const id in combos){const o=old[id];if(o&&o.live)combos[id].live=o.live;}
     F.combos=combos;F.ver=PF_VER;F.at=Date.now();F.run=null;
     const on=Object.values(combos).filter(c=>c.on);
-    L(null,'evolve',`Cartera de sistemas: probados ${Object.keys(combos).length} (3 sistemas × ${PF_MK.length} mercados × 1 h y 4 h) con unos 2 años de velas reales y costes reales. Pasan todas las pruebas de robustez ${on.length}: ${on.map(c=>PF_SYS[c.s].name+' en '+pfMk(c.k).n+' '+c.tf).join(', ')||'ninguno'}. Solo esos operan; el riesgo se reparte entre ellos.`);
+    L(null,'evolve',`Cartera de sistemas: probados ${Object.keys(combos).length} (3 sistemas × ${PF_MK.length} mercados × 1 h y 4 h) con velas reales (unos 2 años en 1 h y 5 en 4 h) y costes reales. Pasan todas las pruebas de robustez ${on.length}: ${on.map(c=>PF_SYS[c.s].name+' en '+pfMk(c.k).n+' '+c.tf).join(', ')||'ninguno'}. Solo esos operan; el riesgo se reparte entre ellos.`);
   }catch(e){F.run=null;L(null,'info','Cartera de sistemas: la validación falló ('+((e&&e.message)||e)+'); se reintenta en 1 h.');F.retry=Date.now()+3600e3;}
   finally{PF_BUSY=false;}
 }
@@ -283,7 +284,7 @@ function pfCard(){
   <p class="note">${on.length} de ${C.length} combinaciones han pasado las 6 pruebas de robustez y operan (riesgo ${(r*100).toFixed(2).replace('.',',')} % por operación cada una). Validado ${new Date(F.at).toLocaleDateString('es-ES')}; se repite cada semana.${F.run?` Revalidando (${F.run.done}/${F.run.tot})…`:''}</p>
   ${on.length?`<div style="overflow-x:auto"><table class="tbl"><tr><th>Sistema</th><th>Mercado</th><th>Velas</th><th>Op. prueba</th><th>Factor</th><th>Media</th><th>Últ. 30 %</th><th>En vivo</th><th>Estado</th></tr>${on.map(row).join('')}</table></div>`:'<p class="note">Ninguna combinación ha pasado todas las pruebas: con estos datos no hay un sistema fiable y el bot no opera. Es lo correcto: mejor quieto que perdiendo.</p>'}
   <details><summary class="note">Las ${bad} descartadas y por qué</summary>${C.filter(c=>!c.on).map(c=>`<p class="note">${PF_SYS[c.s].name} · ${esc(pfMk(c.k).n)} · ${c.tf}: ${esc((c.why||[]).join('; '))}</p>`).join('')}</details>
-  <details><summary class="note">Cómo funciona</summary><p class="note">Tres sistemas simples que funcionan en momentos distintos: ${Object.values(PF_SYS).map(s=>`<b>${s.name}</b>: ${s.desc}`).join('. ')}. Pruebas que debe pasar cada uno con 2 años de velas y costes reales: 30 operaciones o más; factor de beneficio 1,15 o más; gana también en el último 30 % del tiempo; gana en 3 de 4 periodos; sigue ganando con parámetros un 20 % distintos; y la ganancia media es positiva en el 90 % de 1.000 remuestreos. En vivo, si uno va peor de lo que daban sus pruebas, se aparta solo.</p></details></div>`;
+  <details><summary class="note">Cómo funciona</summary><p class="note">Tres sistemas simples que funcionan en momentos distintos: ${Object.values(PF_SYS).map(s=>`<b>${s.name}</b>: ${s.desc}`).join('. ')}. Pruebas que debe pasar cada uno con velas reales (2 años en 1 h, 5 en 4 h) y costes reales: 30 operaciones o más; factor de beneficio 1,15 o más; gana también en el último 30 % del tiempo; gana en 3 de 4 periodos; sigue ganando con parámetros un 20 % distintos; y la ganancia media es positiva en el 90 % de 1.000 remuestreos. En vivo, si uno va peor de lo que daban sus pruebas, se aparta solo.</p></details></div>`;
 }
 {const r0=renderPanel;renderPanel=function(){const r=r0.apply(this,arguments);try{const el=document.getElementById('pfCard');if(el)el.innerHTML=pfCard();}catch(e){}return r;};}
 /* al pasar a la cartera, se anulan las órdenes límite que dejó el sistema anterior */

@@ -8,10 +8,12 @@
      (tendencia, retroceso, ruptura), con el riesgo repartido y vigilados uno a uno en vivo.
    Funciona en el servidor 24/7 (y en el dispositivo si no hay servidor). Gate EU para cripto, Alpaca para bolsa.
    ===================================================================================== */
-const PF_VER=2; /* v2: 4 h con ~5 años de historia (más operaciones → pruebas con más poder) */
+const PF_VER=3; /* v3: +TLT, VGK, XLE, IWM, DIA */
 const PF_MK=[
   {k:'BN:BTCUSDT',n:'Bitcoin'},{k:'BN:ETHUSDT',n:'Ethereum'},{k:'BN:SOLUSDT',n:'Solana'},{k:'BN:XRPUSDT',n:'XRP'},
-  {k:'AL:SPY',n:'S&P 500 (SPY)'},{k:'AL:QQQ',n:'Nasdaq 100 (QQQ)'},{k:'AL:GLD',n:'Oro (GLD)'},{k:'AL:SH',n:'S&P 500 inverso (SH)'}];
+  {k:'AL:SPY',n:'S&P 500 (SPY)'},{k:'AL:QQQ',n:'Nasdaq 100 (QQQ)'},{k:'AL:GLD',n:'Oro (GLD)'},{k:'AL:SH',n:'S&P 500 inverso (SH)'},
+  /* v3: mercados que se mueven distinto de la cripto, para repartir mejor */
+  {k:'AL:TLT',n:'Bonos EE. UU. 20 años (TLT)'},{k:'AL:VGK',n:'Bolsa europea (VGK)'},{k:'AL:XLE',n:'Energía (XLE)'},{k:'AL:IWM',n:'Pequeñas empresas (IWM)'},{k:'AL:DIA',n:'Dow Jones (DIA)'}];
 const PF_TF=['1h','4h'];
 /* tres sistemas de libro, con sus parámetros clásicos (no se optimizan: así no se ajustan al pasado) */
 const PF_SYS={

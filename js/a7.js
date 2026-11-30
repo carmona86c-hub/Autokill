@@ -219,6 +219,7 @@ async function pfStep(){
     const p=pfPos(a,id),i=bars.length-1,last=bars[i].t,sp=PF_SYS[c.s].p;
     if(F.last[id]===last&&!(F.act[id]))continue;
     const I=pfPrep(c.s,bars,sp);
+    if(F.last[id]!==last){F.st=F.st||{};F.st[id]={t:last,nx:last+2*TF_MS[c.tf],txt:pfWhy(c.s,I,i,sp,c.k)};}
     if(F.last[id]!==last){F.last[id]=last;
       if(p){p.sysBars=(p.sysBars||0)+1;
         if(pfExit(c.s,I,i,sp,p.sysBars))F.act[id]={x:1,t:Date.now()};
@@ -232,6 +233,14 @@ async function pfStep(){
       const err=await pfOpen(a,c,id,I,i);delete F.act[id];
       if(err)L(a,'reject',`${pfMk(c.k).n}: señal de ${PF_SYS[c.s].name} (${c.tf}) sin comprar: ${err}`);}
   }
+}
+/* en qué punto está cada sistema activo (para el radar): qué le falta para comprar */
+function pfWhy(s,I,i,p,k){
+  const c=I.c[i],f=x=>px(x),pc=x=>(x>0?'+':'')+(x*100).toFixed(1).replace('.',',')+' %';
+  if(s==='T'){const a=I.f[i]>I.s[i],b=c>I.L[i];return a&&b?'tendencia al alza en marcha (compra solo al empezar)':`falta: ${a?'':'media 20 sobre la de 50'}${!a&&!b?' y ':''}${b?'':'precio sobre la media de 200 ('+pc(c/I.L[i]-1)+')'}`;}
+  if(s==='R'){const b=c>I.L[i];return `RSI(2) ${I.r[i].toFixed(0)} (compra bajo ${p.lo})${b?'':' · y precio bajo la media de 200'}`;}
+  if(s==='B')return `cierre ${f(c)} · máximo de 55 velas ${f(I.hh[i])} (${pc(c/I.hh[i]-1)})`;
+  return '';
 }
 /* stops: se vigilan con cada precio (no hace falta esperar al cierre de la vela) */
 function pfStops(a,ps){
@@ -286,6 +295,15 @@ function pfCard(){
   <details><summary class="note">Las ${bad} descartadas y por qué</summary>${C.filter(c=>!c.on).map(c=>`<p class="note">${PF_SYS[c.s].name} · ${esc(pfMk(c.k).n)} · ${c.tf}: ${esc((c.why||[]).join('; '))}</p>`).join('')}</details>
   <details><summary class="note">Cómo funciona</summary><p class="note">Tres sistemas simples que funcionan en momentos distintos: ${Object.values(PF_SYS).map(s=>`<b>${s.name}</b>: ${s.desc}`).join('. ')}. Pruebas que debe pasar cada uno con velas reales (2 años en 1 h, 5 en 4 h) y costes reales: 30 operaciones o más; factor de beneficio 1,15 o más; gana también en el último 30 % del tiempo; gana en 3 de 4 periodos; sigue ganando con parámetros un 20 % distintos; y la ganancia media es positiva en el 90 % de 1.000 remuestreos. En vivo, si uno va peor de lo que daban sus pruebas, se aparta solo.</p></details></div>`;
 }
-{const r0=renderPanel;renderPanel=function(){const r=r0.apply(this,arguments);try{const el=document.getElementById('pfCard');if(el)el.innerHTML=pfCard();}catch(e){}return r;};}
+{const r0=renderPanel;renderPanel=function(){const r=r0.apply(this,arguments);try{const el=document.getElementById('pfCard');if(el)el.innerHTML=pfCard();if(pfMode())pfRadar();}catch(e){}return r;};}
+/* el radar y el texto de abajo pasan a contar el estado de la cartera (el radar de puntuaciones era del sistema anterior) */
+function pfRadar(){
+  const F=pfOf(),C=Object.entries(F.combos||{}),on=C.filter(([id,c])=>c.on&&!c.off),a=pfAgent()||{positions:[]},hm=t=>new Date(t).toLocaleTimeString('es-ES',{hour:'2-digit',minute:'2-digit'});
+  const R=document.getElementById('radar'),I=document.getElementById('scanInfo'),P=document.getElementById('posList');
+  if(P&&!a.positions.length)P.innerHTML='<div class="empty">Sin posiciones. La cartera espera una señal de sus sistemas activos (se comprueba al cerrar cada vela).</div>';
+  if(R)R.innerHTML=!C.length?`<div class="empty">${F.run?`Validando la cartera (${F.run.done}/${F.run.tot} mercados)…`:'Esperando la primera validación de la cartera…'}</div>`:
+    on.length?on.map(([id,c])=>{const st=F.st&&F.st[id],p=a.positions.find(x=>x.sys===id);return `<div class="radar" data-chart="${esc(c.k)}"><span>${esc(pfMk(c.k).n)}<small>${PF_SYS[c.s].name} · ${c.tf}${st?' · próxima vela '+hm(st.nx):''}</small></span><span style="flex:2;font-size:12px">${p?'<b>posición abierta</b>':st?esc(st.txt):'cargando velas…'}</span></div>`;}).join(''):'<div class="empty">Ningún sistema ha pasado las pruebas: no opera.</div>';
+  if(I)I.textContent=C.length?`Cartera: ${on.length} sistema${on.length===1?'':'s'} activo${on.length===1?'':'s'} de ${C.length} probados. Cada uno se comprueba al cerrar su vela (1 h o 4 h); los stops se vigilan con cada precio.${F.run?' Revalidando…':''}`:'Preparando la cartera de sistemas…';
+}
 /* al pasar a la cartera, se anulan las órdenes límite que dejó el sistema anterior */
 setTimeout(()=>{try{if(pfMode()&&S.pend&&S.pend.length){L(null,'info',`Cartera de sistemas: se anulan ${S.pend.length} órdenes límite del sistema anterior.`);S.pend=[];}}catch(e){}},5000);

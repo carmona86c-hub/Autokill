@@ -259,6 +259,14 @@ function pfJudge(){
     if(c.on&&!c.off&&rs.length>=10&&c.lo5!=null&&c.live.exp<Math.min(0,c.lo5)){c.off={t:Date.now(),why:`en vivo ${c.live.exp}R de media en ${rs.length} operaciones, peor que lo que daba el 95 % de las pruebas`};
       L(null,'evolve',`Cartera: se aparta ${PF_SYS[c.s].name} en ${pfMk(c.k).n} ${c.tf}: ${c.off.why}. Su riesgo pasa a los demás; se revisará en la próxima validación semanal.`);}}
 }
+/* 7 días sin operar: lo dice en el registro, con lo que le falta a cada sistema activo (no fuerza nada: forzar compras es lo que hacía perder) */
+function pfIdle(){
+  const F=pfOf(),now=Date.now(),a=pfAgent();if(!a)return;F.since=F.since||now;
+  const last=Math.max(F.since,...histOf().filter(x=>x.sys).map(x=>x.t0||x.t1||0),...a.positions.filter(p=>p.sys).map(p=>p.openedAt||now));
+  if(a.positions.some(p=>p.sys)||now-last<7*864e5||now-(F.idleAt||0)<7*864e5)return;F.idleAt=now;
+  const on=Object.entries(F.combos).filter(([id,c])=>c.on&&!c.off);
+  L(a,'info',`Cartera: ${Math.round((now-last)/864e5)} días sin operar. Ningún sistema activo ha dado señal: ${on.map(([id,c])=>`${PF_SYS[c.s].name} en ${pfMk(c.k).n} ${c.tf} (${(F.st&&F.st[id]&&F.st[id].txt)||'sin datos'})`).join('; ')}. Cada semana se vuelven a probar todos los mercados por si alguno nuevo pasa las pruebas.`);
+}
 let PF_T=0;
 async function pfTick(){
   try{
@@ -267,7 +275,7 @@ async function pfTick(){
     if(PF_BUSY)return;
     if((F.ver!==PF_VER||!F.at||now-F.at>7*864e5)&&!(F.retry>now)){await pfValidate(F.at?'revisión semanal':'primera validación');return;}
     if(now-PF_T>4*60e3){PF_T=now;for(const m of PF_MK){if(!Object.values(F.combos).some(c=>c.k===m.k&&(c.on||pfPos(pfAgent()||{positions:[]},pfId(c.s,c.k,c.tf)))))continue;try{await pfLoad(m.k,!PFH[m.k]);}catch(e){}}}
-    await pfStep();pfJudge();
+    await pfStep();pfJudge();pfIdle();
   }catch(e){try{reportErr(e);}catch(x){}}
 }
 setInterval(pfTick,60e3);setTimeout(pfTick,20e3);

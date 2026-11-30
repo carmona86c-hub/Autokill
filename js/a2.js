@@ -541,7 +541,8 @@ function bsAlt(k){return null; /* las acciones tokenizadas eran de Binance (ya n
   return (market.lists.BN||[]).find(x=>srcOf(x)==='BN'&&String(base(x)).toUpperCase()===n&&isBS(x))||null;}
 function bsAn(an){const k=bsAlt(an.sym);if(!k||!pxFresh(k,90000)||!(an.price>0))return null;const p=market.price[k],f=p/an.price;
   return Object.assign({},an,{sym:k,price:p,last:an.last*f,atr:an.atr*f,atrPct:an.atrPct,tick:0,sessAs:sessOf(an.sym)==='24x7'?null:sessOf(an.sym),via:an.sym});}
-function openPos(a,an,P){
+var openPos=openPosBase;
+function openPosBase(a,an,P){
   if(!isMix()){const r=sizeOn(a,an,P,freeCash(a));return r.err||openOn(a,an,P,r,null,null);}
   const ways=[...(ibOK(an.sym)?vensOf(an.sym).map(v=>({v,an})):[])];{const b=bsAn(an);if(b)ways.push({v:'BN',an:b});}
   const vs=ways.map(w=>w.v);if(!vs.length)return `no disponible en ${IBN()} ni en ${BNN()}`;
@@ -558,6 +559,8 @@ function openPos(a,an,P){
   R.opens[best.v]++;if(saved!=null){R.saved+=saved;R.nSaved++;}
   return inV(best.v,()=>openOn(a,best.an,P,best.r,best.v,saved));
 }
+/* la ruta de compra original, sin las capas añadidas después (la usa la cartera de sistemas, que tiene sus propias reglas) */
+const openPosRaw=(...x)=>openPosBase(...x);
 function openOn(a,an,P,r,ven,saved){
   const {qty,entry,cost,f,sh,stopDist}=r;
   a.cash-=cost+f;
@@ -566,7 +569,7 @@ function openOn(a,an,P,r,ven,saved){
   if(an.sessAs)p.sessAs=an.sessAs; /* comprada en Binance por una señal de la acción: se vende antes del cierre de la bolsa, como la acción */
   syncStop(p);logOrder(a,p,'abrir',sh?'SELL':'BUY',qty,entry,f);
   a.positions.push(p);S.meta=S.meta||{};if(market.meta[an.sym])S.meta[an.sym]=Object.assign({},market.meta[an.sym],ruleOf(an.sym)?{rule:ruleOf(an.sym)}:{});
-  L(a,'open',`${sh?'Abre corto en':'Compra'} ${base(an.sym)} (${isBS(an.sym)?'acción tokenizada':catOf(an.sym)}${an.via?', señal de '+base(an.via)+': en IBKR no cabía o salía más caro':''})${ven?' en '+VN[ven]+(saved>0.005?` (ahorra ${money(saved)} frente a ${VN[ven==='IB'?'BN':'IB']})`:''):''} ${money(cost)} @ ${px(entry)} · stop ${px(p.stop)} · objetivo ${px(p.tp)} · puntuación ${an.score} en velas de ${an.tf}${an.kr?` · Kronos prevé ${pct(an.kr.ret)} (${Math.round(an.kr.up*100)}% de escenarios)`:''}`);
+  L(a,'open',`${sh?'Abre corto en':'Compra'} ${base(an.sym)} (${isBS(an.sym)?'acción tokenizada':catOf(an.sym)}${an.via?', señal de '+base(an.via)+': en IBKR no cabía o salía más caro':''})${ven?' en '+VN[ven]+(saved>0.005?` (ahorra ${money(saved)} frente a ${VN[ven==='IB'?'BN':'IB']})`:''):''} ${money(cost)} @ ${px(entry)} · stop ${px(p.stop)} · objetivo ${px(p.tp)} · ${an.sysName?'sistema '+an.sysName:'puntuación '+an.score} en velas de ${an.tf}${an.kr?` · Kronos prevé ${pct(an.kr.ret)} (${Math.round(an.kr.up*100)}% de escenarios)`:''}`);
   return null;
 }
 /* ---------- bolsillos por bróker ----------

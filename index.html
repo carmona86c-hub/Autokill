@@ -180,6 +180,7 @@ canvas.mkc1{height:300px;margin-top:10px;touch-action:pan-y}canvas.mkc2{height:7
 .interp{margin:10px 0 0;padding:10px;border-radius:8px;background:var(--bg);border-left:3px solid var(--line);font-size:13px}
 .interp.up{border-left-color:var(--up)}.interp.down{border-left-color:var(--down)}
 .empty{color:var(--mute);font-size:13px;padding:6px 0}
+.tbl{border-collapse:collapse;font-size:12px;width:100%}.tbl th,.tbl td{padding:4px 6px;border-bottom:1px solid var(--line,#ddd);text-align:left;white-space:nowrap}
 </style>
 </head>
 <body>
@@ -234,6 +235,7 @@ canvas.mkc1{height:300px;margin-top:10px;touch-action:pan-y}canvas.mkc2{height:7
       <button id="runBtn" class="btn" type="button" style="flex:1">Pausar agente</button>
       <button id="scanBtn" class="btn" type="button" style="flex:1">Reevaluar ahora</button>
     </div>
+    <div id="pfCard"></div>
     <div class="card"><h2>Posiciones abiertas</h2><div id="posList"></div></div>
     <div class="card"><h2>Mercados vigilados</h2><div id="mkts"></div>
       <div class="row" style="margin-top:10px"><button id="diagBtn" class="btn" type="button" style="flex:1">Comprobar conexión</button></div>
@@ -429,6 +431,7 @@ canvas.mkc1{height:300px;margin-top:10px;touch-action:pan-y}canvas.mkc2{height:7
 <script src="js/a4.js"></script>
 <script src="js/a5.js"></script>
 <script src="js/a6.js"></script>
+<script src="js/a7.js"></script>
 <script>/* al cambiar de pestaña, se vuelve arriba */document.querySelectorAll('nav button').forEach(b=>b.addEventListener('click',()=>{try{window.scrollTo(0,0);}catch(e){}}));</script>
 </body>
 </html>

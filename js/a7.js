@@ -143,7 +143,7 @@ async function pfFetchBN(k,tf,from){
   for(let g=0;g<60&&st<Date.now()-ms;g++){
     const r=await jget(`/api/v3/klines?symbol=${sym}&interval=${tf}&startTime=${Math.floor(st)}&limit=1000`);
     if(!Array.isArray(r)||!r.length)break;
-    for(const x of r)if(+x[6]<Date.now())out.push({t:+x[0],o:+x[1],h:+x[2],l:+x[3],c:+x[4]});
+    for(const x of r)if(+x[6]<Date.now())out.push({t:+x[0],o:+x[1],h:+x[2],l:+x[3],c:+x[4],v:+x[5]});
     st=+r[r.length-1][0]+ms;if(r.length<1000)break;await pfSleep(250);
   }
   return out;
@@ -153,7 +153,7 @@ async function pfFetchAL(k,from){
   const sym=k.slice(3),out=[];let tok=null;
   for(let g=0;g<60;g++){
     const r=await alData(`/v2/stocks/${sym}/bars?timeframe=1Hour&feed=iex&adjustment=all&limit=10000&start=${new Date(from).toISOString()}${tok?'&page_token='+encodeURIComponent(tok):''}`);
-    for(const b of (r&&r.bars)||[]){const t=Date.parse(b.t);if(t+3600e3<=Date.now()&&sessOpen('us',t+59*60e3))out.push({t,o:+b.o,h:+b.h,l:+b.l,c:+b.c});}
+    for(const b of (r&&r.bars)||[]){const t=Date.parse(b.t);if(t+3600e3<=Date.now()&&sessOpen('us',t+59*60e3))out.push({t,o:+b.o,h:+b.h,l:+b.l,c:+b.c,v:+b.v||0});}
     tok=r&&r.next_page_token;if(!tok)break;await pfSleep(300);
   }
   return out;
@@ -162,7 +162,7 @@ function pfAgg4(h1){
   const days={},out=[];for(const b of h1){const d=new Date(b.t).toISOString().slice(0,10);(days[d]=days[d]||[]).push(b);}
   const now=Date.now(),open=sessOpen('us',now),today=new Date(now).toISOString().slice(0,10);
   for(const d of Object.keys(days).sort()){const L=days[d].sort((x,y)=>x.t-y.t),A=L.slice(0,4),B=L.slice(4);
-    const mk=x=>({t:x[0].t,o:x[0].o,h:Math.max(...x.map(y=>y.h)),l:Math.min(...x.map(y=>y.l)),c:x[x.length-1].c});
+    const mk=x=>({t:x[0].t,o:x[0].o,h:Math.max(...x.map(y=>y.h)),l:Math.min(...x.map(y=>y.l)),c:x[x.length-1].c,v:x.reduce((u,y)=>u+(y.v||0),0)});
     if(A.length===4)out.push(mk(A));else if(A.length&&(d!==today||!open))out.push(mk(A));
     if(B.length&&(d!==today||!open))out.push(mk(B));}
   return out;
@@ -226,7 +226,7 @@ async function pfOpen(a,c,id,I,i){
   const P={stopATR:sp.stop,riskPct:r/(T.risk||1),maxPosPct:.3,tpATR:2*sp.stop,maxHold:1e6,trailATR:sp.trail||3};
   const an={sym:k,side:'long',tf:c.tf,price,atr:I.atr[i],score:100,sysName:PF_SYS[c.s].name,pbFill:true};
   const err=openPosRaw(a,an,P);if(err)return err;
-  const p=a.positions.find(x=>x.sym===k&&!x.sys);if(p){p.sys=id;p.hc=p.entry;p.until=Date.now()+3650*864e5;p.sysBars=0;}
+  const p=a.positions.find(x=>x.sym===k&&!x.sys);if(p){p.sys=id;p.hc=p.entry;p.until=Date.now()+3650*864e5;p.sysBars=0;p.krT=(pfOf().act[id]||{}).tb||bars0(c);const q=(pfOf().krSig||{})[id];if(q&&q.t===p.krT)p.krv=q.v;}
   return null;
 }
 /* comprueba cada combinación activa con la última vela cerrada */
@@ -242,7 +242,7 @@ async function pfStep(){
       if(p){p.sysBars=(p.sysBars||0)+1;
         if(pfExit(c.s,I,i,sp,p.sysBars))F.act[id]={x:1,t:Date.now()};
         else if(c.s==='T'){p.hc=Math.max(p.hc||p.entry,I.c[i]);const ns=Math.max(p.stop,p.hc-sp.trail*I.atr[i]);if(ns>p.stop){p.stop=ns;syncStop(p);}}
-      }else if(c.on&&!c.off&&pfEntry(c.s,I,i,sp))F.act[id]={e:1,t:Date.now(),i};
+      }else if(c.on&&!c.off&&pfEntry(c.s,I,i,sp)){F.act[id]={e:1,t:Date.now(),i,tb:last};pfKrAsk(id,c,bars);}
     }
     const A=F.act[id];if(!A)continue;
     /* la orden se ejecuta en cuanto el mercado está abierto; una entrada caduca si pasa una vela entera sin poder hacerse */
@@ -251,6 +251,40 @@ async function pfStep(){
       const err=await pfOpen(a,c,id,I,i);delete F.act[id];
       if(err)L(a,'reject',`${pfMk(c.k).n}: señal de ${PF_SYS[c.s].name} (${c.tf}) sin comprar: ${err}`);}
   }
+}
+/* ---------- Kronos EN SOMBRA (01/12) ----------
+   Con cada señal de compra de la cartera se le pregunta a Kronos qué prevé para las próximas 6 velas.
+   NO decide nada: la compra se hace igual. Su opinión queda apuntada en la operación y, al cerrarse, se ve si acertó.
+   Con 30 operaciones se compara: si las que él veía «en contra» salieron claramente peor, se podrá usar como filtro. */
+const bars0=c=>{const H=PFH[c.k],b=H&&H[c.tf];return b&&b.length?b[b.length-1].t:0;};
+function pfKrUrl(){try{const u=cleanUrl(kset().url);return /^https?:\/\/\S+$/.test(u)?u:'';}catch(e){return '';}}
+async function pfKrAsk(id,c,bars,tries=0){
+  const F=pfOf(),u=pfKrUrl();if(!u||!bars||bars.length<60)return;
+  const t=bars[bars.length-1].t;F.krSig=F.krSig||{};
+  try{
+    const ctl=new AbortController(),to=setTimeout(()=>ctl.abort(),120000);let j;
+    try{const r=await fetch(u+'/forecast',{method:'POST',headers:{'Content-Type':'application/json'},signal:ctl.signal,
+        body:JSON.stringify({pred_len:6,samples:8,series:[{id,tf_ms:TF_MS[c.tf],candles:bars.slice(-200).map(b=>[b.t,b.o,b.h,b.l,b.c,b.v||0])}]})});
+      j=await r.json();if(r.status===503&&tries<3){setTimeout(()=>pfKrAsk(id,c,bars,tries+1),60e3);return;}if(!r.ok)throw new Error(j.error||('HTTP '+r.status));}
+    finally{clearTimeout(to);}
+    const x=j.results&&j.results[id];if(!x)throw new Error('sin respuesta para este mercado');
+    const cost=2*pfCost(c.k),v=x.ret>cost&&x.up>=.6?'a favor':x.ret<-cost&&x.up<=.4?'en contra':'neutral';
+    F.krSig[id]={t,v,ret:x.ret,up:x.up,at:Date.now()};
+    const a=pfAgent(),p=a&&a.positions.find(q=>q.sys===id&&q.krT===t);if(p)p.krv=v;
+    L(null,'info',`Kronos (en sombra) sobre la señal de ${PF_SYS[c.s].name} en ${pfMk(c.k).n} ${c.tf}: ${v} (prevé ${(x.ret*100).toFixed(2).replace('.',',')} % en 6 velas; ${Math.round(x.up*100)} % de sus escenarios al alza). No cambia nada: solo se apunta para ver si acierta.`);
+  }catch(e){F.krErr={at:Date.now(),msg:(e&&e.name==='AbortError')?'no responde a tiempo':(e&&e.message)||String(e)};}
+}
+/* cuántas operaciones cerradas tienen opinión de Kronos y cómo salieron según lo que dijo */
+function pfKrStats(){
+  const H=(typeof histOf==='function'?histOf():[]).filter(x=>x.sys&&x.krv),g=v=>{const L2=H.filter(x=>(v==='en contra')===(x.krv==='en contra')),rs=L2.map(x=>x.Rt!=null?x.Rt:x.R).filter(r=>r!=null);
+    return {n:L2.length,exp:rs.length?rs.reduce((a,b)=>a+b,0)/rs.length:0,pnl:L2.reduce((t,x)=>t+(x.pnl||0),0)};};
+  return {n:H.length,no:g('en contra'),si:g('otro')};
+}
+function pfKrJudge(){
+  const F=pfOf(),k=pfKrStats();if(k.n<30||F.krDone)return;F.krDone=Date.now();
+  const f=x=>(x>=0?'+':'')+x.toFixed(2).replace('.',',')+'R';
+  const ayuda=k.no.n>=5&&k.no.exp<0&&k.no.exp<k.si.exp-.3;
+  L(null,'evolve',`Kronos en sombra · balance de ${k.n} operaciones: cuando decía «en contra» (${k.no.n}) salieron de media ${f(k.no.exp)} (${money(k.no.pnl)}); el resto (${k.si.n}) ${f(k.si.exp)} (${money(k.si.pnl)}). ${ayuda?'Sus «en contra» habrían evitado pérdidas: merece la pena usarlo como filtro.':'No ha demostrado que evite pérdidas: mejor no usarlo para decidir.'}`);
 }
 /* en qué punto está cada sistema activo (para el radar): qué le falta para comprar */
 function pfWhy(s,I,i,p,k){
@@ -305,7 +339,8 @@ const pfHide=(a,fn)=>{const sys=a.positions.filter(p=>p.sys);if(!sys.length)retu
 {const c0=checkExits;checkExits=function(a){if(a.status!=='alive')return;const sys=a.positions.filter(p=>p.sys);pfHide(a,()=>c0(a));if(sys.length)pfStops(a,sys.filter(p=>a.positions.includes(p)));};}
 {const k0=krExit;krExit=function(a){return pfHide(a,()=>k0(a));};}
 {const c7=closePos;closePos=function(a,p,reason,at,user){const sys=p&&p.sys,r=c7.apply(this,arguments);
-  if(sys){const c=a.closed[0];if(c&&c.sym===p.sym)c.sys=sys;const h=S.hist&&S.hist[0];if(h&&h.sym===p.sym&&!h.sys)h.sys=sys;}return r;};}
+  if(sys){const c=a.closed[0];if(c&&c.sym===p.sym)c.sys=sys;const h=S.hist&&S.hist[0];if(h&&h.sym===p.sym&&!h.sys)h.sys=sys;
+    const kv=p.krv||((pfOf().krSig||{})[sys]&&pfOf().krSig[sys].t===p.krT?pfOf().krSig[sys].v:null);if(kv&&h&&h.sym===p.sym){h.krv=kv;try{pfKrJudge();}catch(e){}}}return r;};}
 
 /* ---------- tarjeta en el Panel ---------- */
 function pfCard(){
@@ -318,6 +353,7 @@ function pfCard(){
   return `<div class="card"><h2>Cartera de sistemas</h2>
   <p class="note">${on.length} de ${C.length} combinaciones han pasado las 6 pruebas de robustez y operan (riesgo ${(r*100).toFixed(2).replace('.',',')} % por operación cada una). Validado ${new Date(F.at).toLocaleDateString('es-ES')}; se repite cada semana.${F.run?` Revalidando (${F.run.done}/${F.run.tot})…`:''}</p>
   ${on.length?`<div style="overflow-x:auto"><table class="tbl"><tr><th>Sistema</th><th>Mercado</th><th>Velas</th><th>Op. prueba</th><th>Factor</th><th>Media</th><th>Últ. 30 %</th><th>En vivo</th><th>Estado</th></tr>${on.map(row).join('')}</table></div>`:'<p class="note">Ninguna combinación ha pasado todas las pruebas: con estos datos no hay un sistema fiable y el bot no opera. Es lo correcto: mejor quieto que perdiendo.</p>'}
+  ${pfKrUrl()?(()=>{const k=pfKrStats(),f=x=>(x>=0?'+':'')+x.toFixed(2).replace('.',',')+'R';return `<p class="note">🔮 <b>Kronos en sombra</b> (opina, no decide): ${k.n} de 30 operaciones cerradas con su opinión.${k.n?` Cuando decía «en contra»: ${k.no.n} · ${f(k.no.exp)}; el resto: ${k.si.n} · ${f(k.si.exp)}.`:''}${F.krErr&&Date.now()-F.krErr.at<6*3600e3?' Última consulta fallida: '+esc(F.krErr.msg)+'.':''}</p>`;})():''}
   <details><summary class="note">Las ${bad} descartadas y por qué</summary>${C.filter(c=>!c.on).map(c=>`<p class="note">${PF_SYS[c.s].name} · ${esc(pfMk(c.k).n)} · ${c.tf}: ${esc((c.why||[]).join('; '))}</p>`).join('')}</details>
   <details><summary class="note">Cómo funciona</summary><p class="note">Tres sistemas simples que funcionan en momentos distintos: ${Object.values(PF_SYS).map(s=>`<b>${s.name}</b>: ${s.desc}`).join('. ')}. Pruebas que debe pasar cada uno con velas reales (2 años en 1 h, 5 en 4 h) y costes reales: 30 operaciones o más; factor de beneficio 1,15 o más; gana también en el último 30 % del tiempo; gana en 3 de 4 periodos; sigue ganando con parámetros un 20 % distintos; y la ganancia media es positiva en el 90 % de 1.000 remuestreos. En vivo, si uno va peor de lo que daban sus pruebas, se aparta solo.</p></details></div>`;
 }

@@ -355,6 +355,8 @@ setInterval(async () => {
    operar en Alpaca y que su precio (datos IEX de Alpaca) no se aparte más de un 3 % del de Hyperliquid. */
 async function alVerify() {
   if (!AL || !ready()) return;
+  /* con la cartera de sistemas (js/a7.js) no se usan las acciones de Hyperliquid: esta comprobación solo servía al sistema anterior y llenaba el registro de avisos */
+  try { if (run(`typeof pfMode==='function'&&pfMode()`)) return; } catch (e) { }
   try {
     const pairs = run(`(market.lists.HL||[]).filter(k=>catOf(k)==='Acciones').map(k=>[k,String(base(k)).toUpperCase(),market.price[k]||0])`);
     if (!pairs.length) return;

@@ -306,14 +306,25 @@ function pfCard(){
   <details><summary class="note">Cómo funciona</summary><p class="note">Tres sistemas simples que funcionan en momentos distintos: ${Object.values(PF_SYS).map(s=>`<b>${s.name}</b>: ${s.desc}`).join('. ')}. Pruebas que debe pasar cada uno con velas reales (2 años en 1 h, 5 en 4 h) y costes reales: 30 operaciones o más; factor de beneficio 1,15 o más; gana también en el último 30 % del tiempo; gana en 3 de 4 periodos; sigue ganando con parámetros un 20 % distintos; y la ganancia media es positiva en el 90 % de 1.000 remuestreos. En vivo, si uno va peor de lo que daban sus pruebas, se aparta solo.</p></details></div>`;
 }
 {const r0=renderPanel;renderPanel=function(){const r=r0.apply(this,arguments);try{const el=document.getElementById('pfCard');if(el)el.innerHTML=pfCard();if(pfMode())pfRadar();}catch(e){}return r;};}
+/* cuándo se revisa la próxima vela: en cripto, cada 1 h o 4 h; en bolsa solo con la sesión abierta
+   (las velas de 4 h de bolsa son dos por sesión: a media sesión y al cierre) */
+function pfNextTxt(c,st){
+  const hm=t=>new Date(t).toLocaleTimeString('es-ES',{hour:'2-digit',minute:'2-digit'});
+  if(!c.k.startsWith('AL:'))return 'próxima vela '+hm(st.nx);
+  if(c.tf==='4h')return 'se revisa a media sesión y al cierre de la bolsa';
+  return sessOpen('us',Date.now())?'próxima vela '+hm(Math.max(st.nx,Date.now())):'se revisa al abrir la bolsa';
+}
 /* el radar y el texto de abajo pasan a contar el estado de la cartera (el radar de puntuaciones era del sistema anterior) */
 function pfRadar(){
   const F=pfOf(),C=Object.entries(F.combos||{}),on=C.filter(([id,c])=>c.on&&!c.off),a=pfAgent()||{positions:[]},hm=t=>new Date(t).toLocaleTimeString('es-ES',{hour:'2-digit',minute:'2-digit'});
   const R=document.getElementById('radar'),I=document.getElementById('scanInfo'),P=document.getElementById('posList');
   if(P&&!a.positions.length)P.innerHTML='<div class="empty">Sin posiciones. La cartera espera una señal de sus sistemas activos (se comprueba al cerrar cada vela).</div>';
   if(R)R.innerHTML=!C.length?`<div class="empty">${F.run?`Validando la cartera (${F.run.done}/${F.run.tot} mercados)…`:'Esperando la primera validación de la cartera…'}</div>`:
-    on.length?on.map(([id,c])=>{const st=F.st&&F.st[id],p=a.positions.find(x=>x.sys===id);return `<div class="radar" data-chart="${esc(c.k)}"><span>${esc(pfMk(c.k).n)}<small>${PF_SYS[c.s].name} · ${c.tf}${st?' · próxima vela '+hm(st.nx):''}</small></span><span style="flex:2;font-size:12px">${p?'<b>posición abierta</b>':st?esc(st.txt):'cargando velas…'}</span></div>`;}).join(''):'<div class="empty">Ningún sistema ha pasado las pruebas: no opera.</div>';
+    on.length?on.map(([id,c])=>{const st=F.st&&F.st[id],p=a.positions.find(x=>x.sys===id);return `<div class="radar" data-chart="${esc(c.k)}"><span>${esc(pfMk(c.k).n)}<small>${PF_SYS[c.s].name} · ${c.tf}${st?' · '+pfNextTxt(c,st):''}</small></span><span style="flex:2;font-size:12px">${p?'<b>posición abierta</b>':st?esc(st.txt):'cargando velas…'}</span></div>`;}).join(''):'<div class="empty">Ningún sistema ha pasado las pruebas: no opera.</div>';
   if(I)I.textContent=C.length?`Cartera: ${on.length} sistema${on.length===1?'':'s'} activo${on.length===1?'':'s'} de ${C.length} probados. Cada uno se comprueba al cerrar su vela (1 h o 4 h); los stops se vigilan con cada precio.${F.run?' Revalidando…':''}`:'Preparando la cartera de sistemas…';
 }
 /* al pasar a la cartera, se anulan las órdenes límite que dejó el sistema anterior */
 setTimeout(()=>{try{if(pfMode()&&S.pend&&S.pend.length){L(null,'info',`Cartera de sistemas: se anulan ${S.pend.length} órdenes límite del sistema anterior.`);S.pend=[];}}catch(e){}},5000);
+
+/* el móvil (que ve el estado del servidor) recibe también el último precio de los mercados de la cartera */
+{const e0=exportView;exportView=function(){const v=e0.apply(this,arguments);try{if(v&&v.S&&v.S.pf){const o={};for(const m of PF_MK){const H=PFH[m.k],b=H&&(H['1h']||H['4h']),p=market.price[m.k]>0?market.price[m.k]:b&&b.length?b[b.length-1].c:0;if(p>0)o[m.k]=p;}v.S.pf.px=o;}}catch(e){}return v;};}

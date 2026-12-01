@@ -32,19 +32,22 @@ const pfOn=()=>Object.values(pfOf().combos||{}).filter(c=>c.on&&!c.off);
 
 /* ---------- Panel: «Mercados de la cartera» en vez de los cientos de mercados del sistema anterior ---------- */
 function pfMarkets(){
-  const F=pfOf(),on=pfOn(),hm=t=>new Date(t).toLocaleString('es-ES',{weekday:'short',hour:'2-digit',minute:'2-digit'});
-  const rows=PF_MK.map(m=>{
-    const k=m.k,cls=k.startsWith('AL:')?'us':'24x7',o=sessOpen(cls,Date.now()),no=o?null:nextOpen(cls),p=pfLastPx(k);
+  const on=pfOn(),hm=t=>new Date(t).toLocaleString('es-ES',{weekday:'short',hour:'2-digit',minute:'2-digit'});
+  const row=m=>{const k=m.k,cls=k.startsWith('AL:')?'us':'24x7',o=sessOpen(cls,Date.now()),no=o?null:nextOpen(cls),p=pfLastPx(k);
     const act=on.filter(c=>c.k===k).map(c=>PF_SYS[c.s].name+' '+c.tf);
-    return `<div class="srcl" data-chart="${esc(k)}" style="cursor:pointer"><span class="dot ${o?'on':''}"></span><span>${esc(m.n)}${act.length?` <span class="note">· ${esc(act.join(', '))}</span>`:''}</span><span class="note">${p?px(p)+' · ':''}${o?'abierto':no?'abre '+hm(no):'cerrado'}</span></div>`;}).join('');
-  const nAct=new Set(on.map(c=>c.k)).size;
-  return `<p class="note" style="margin:0 0 6px">La cartera vigila ${PF_MK.length} mercados y opera en ${nAct} (los que tienen un sistema que ha pasado las pruebas). Cripto en Gate EU las 24 h; bolsa en Alpaca de 15:30 a 22:00 (hora de España). Toca uno para ver su gráfico.</p>`+rows+(typeof brokersBox==='function'?brokersBox():'');
+    return `<div class="srcl" data-chart="${esc(k)}" style="cursor:pointer"><span class="dot ${o?'on':''}"></span><span>${esc(m.n)}${act.length?` <span class="note">· ${esc(act.join(', '))}</span>`:''}</span><span class="note">${p?px(p)+' · ':''}${o?'abierto':no?'abre '+hm(no):'cerrado'}</span></div>`;};
+  const useK=new Set(on.map(c=>c.k)),use=PF_MK.filter(m=>useK.has(m.k)),rest=PF_MK.filter(m=>!useK.has(m.k));
+  const nc=PF_MK.filter(m=>m.k.startsWith('BN:')).length;
+  return `<p class="note" style="margin:0 0 6px">La cartera vigila ${PF_MK.length} mercados (${nc} cripto en Gate EU, las 24 h; ${PF_MK.length-nc} acciones y ETF en Alpaca, de 15:30 a 22:00 hora de España) y opera en los ${use.length} que tienen un sistema que ha pasado las pruebas. Toca uno para ver su gráfico.</p>`+
+    (use.length?use.map(row).join(''):'<div class="empty">Ningún mercado tiene todavía un sistema aprobado.</div>')+
+    (rest.length?`<details style="margin-top:6px"><summary class="note" style="cursor:pointer">Los otros ${rest.length}: vigilados, sin sistema aprobado</summary>${rest.map(row).join('')}</details>`:'')+
+    (typeof brokersBox==='function'?brokersBox():'');
 }
 
 /* ---------- Mercados: lo que la cartera piensa de este activo, en vez de la puntuación del sistema anterior ---------- */
 function pfAsset(k){
   const F=pfOf(),u=ubase(k),m=PF_MK.find(x=>ubase(x.k)===u||x.k.split(':').pop().replace(/USDT$/,'')===u);
-  if(!m)return `<p class="note" style="margin:0">La cartera no opera este activo: solo vigila ${PF_MK.length} mercados (${PF_MK.map(x=>esc(x.n)).join(', ')}). El gráfico es solo para consultarlo.</p>`;
+  if(!m)return `<p class="note" style="margin:0">La cartera no opera este activo: no está entre los ${PF_MK.length} mercados que vigila (cripto que se pueden comprar en Gate EU y acciones y ETF líquidos de Alpaca). El gráfico es solo para consultarlo.</p>`;
   const C=Object.entries(F.combos||{}).filter(([id,c])=>c.k===m.k);
   if(!C.length)return '<p class="note" style="margin:0">Pendiente de la validación de la cartera.</p>';
   const pos=(pfAgent()||{positions:[]}).positions.find(p=>p.sym===m.k&&p.sys);

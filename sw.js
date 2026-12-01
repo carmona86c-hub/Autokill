@@ -1,5 +1,5 @@
 /* Guarda la app para abrirla aunque falle la red un momento. Los precios nunca se guardan: siempre van en directo. */
-const CACHE='automaton-v7';
+const CACHE='automaton-v8';
 const SHELL=['./','./index.html','./manifest.json','./js/a1.js','./js/a2.js','./js/a3.js','./js/a4.js','./js/a5.js','./js/a6.js','./js/a7.js','./js/a8.js'];
 self.addEventListener('install',e=>{e.waitUntil(caches.open(CACHE).then(c=>c.addAll(SHELL.map(u=>new Request(u,{cache:'reload'})))).then(()=>self.skipWaiting()));});
 self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim()));});

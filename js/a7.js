@@ -8,19 +8,30 @@
      (tendencia, retroceso, ruptura), con el riesgo repartido y vigilados uno a uno en vivo.
    Funciona en el servidor 24/7 (y en el dispositivo si no hay servidor). Gate EU para cripto, Alpaca para bolsa.
    ===================================================================================== */
-const PF_VER=3; /* v3: +TLT, VGK, XLE, IWM, DIA */
-const PF_MK=[
-  {k:'BN:BTCUSDT',n:'Bitcoin'},{k:'BN:ETHUSDT',n:'Ethereum'},{k:'BN:SOLUSDT',n:'Solana'},{k:'BN:XRPUSDT',n:'XRP'},
-  {k:'AL:SPY',n:'S&P 500 (SPY)'},{k:'AL:QQQ',n:'Nasdaq 100 (QQQ)'},{k:'AL:GLD',n:'Oro (GLD)'},{k:'AL:SH',n:'S&P 500 inverso (SH)'},
-  /* v3: mercados que se mueven distinto de la cripto, para repartir mejor */
-  {k:'AL:TLT',n:'Bonos EE. UU. 20 años (TLT)'},{k:'AL:VGK',n:'Bolsa europea (VGK)'},{k:'AL:XLE',n:'Energía (XLE)'},{k:'AL:IWM',n:'Pequeñas empresas (IWM)'},{k:'AL:DIA',n:'Dow Jones (DIA)'}];
+const PF_VER=4; /* v4 (01/12): de 13 a unos 100 mercados para que haya muchas más oportunidades; mismas 6 pruebas */
+/* cripto: las más líquidas que se pueden comprar en Gate EU (pares en USDC); las velas se leen de Binance */
+const PF_CRY=[['BTC','Bitcoin'],['ETH','Ethereum'],['SOL','Solana'],['XRP','XRP'],['BNB','BNB'],['DOGE','Dogecoin'],['ADA','Cardano'],['TRX','Tron'],['AVAX','Avalanche'],
+  ['LINK','Chainlink'],['DOT','Polkadot'],['LTC','Litecoin'],['BCH','Bitcoin Cash'],['NEAR','Near'],['ATOM','Cosmos'],['UNI','Uniswap'],['FIL','Filecoin'],['ICP','Internet Computer'],
+  ['APT','Aptos'],['ARB','Arbitrum'],['OP','Optimism'],['INJ','Injective'],['SUI','Sui'],['RENDER','Render'],['FET','Fetch.ai'],['SHIB','Shiba Inu'],['PEPE','Pepe'],['TIA','Celestia'],
+  ['SEI','Sei'],['STX','Stacks'],['ALGO','Algorand'],['LDO','Lido'],['CRV','Curve'],['RUNE','THORChain'],['WIF','dogwifhat'],['ENA','Ethena']];
+/* bolsa de EE. UU. en Alpaca: índices, sectores, materias primas, bonos y las acciones con más volumen */
+const PF_STK=[['SPY','S&P 500 (SPY)'],['QQQ','Nasdaq 100 (QQQ)'],['DIA','Dow Jones (DIA)'],['IWM','Pequeñas empresas (IWM)'],['SH','S&P 500 inverso (SH)'],
+  ['GLD','Oro (GLD)'],['SLV','Plata (SLV)'],['USO','Petróleo (USO)'],['GDX','Mineras de oro (GDX)'],['TLT','Bonos EE. UU. 20 años (TLT)'],['VGK','Bolsa europea (VGK)'],['EEM','Emergentes (EEM)'],
+  ['EWZ','Brasil (EWZ)'],['FXI','China (FXI)'],['XLE','Energía (XLE)'],['XLK','Tecnología (XLK)'],['XLF','Bancos (XLF)'],['XLV','Salud (XLV)'],['XLI','Industria (XLI)'],['XLY','Consumo (XLY)'],
+  ['XLU','Eléctricas (XLU)'],['SMH','Semiconductores (SMH)'],['XBI','Biotecnología (XBI)'],['KRE','Bancos regionales (KRE)'],['ARKK','Innovación (ARKK)'],
+  ['AAPL','Apple'],['MSFT','Microsoft'],['NVDA','Nvidia'],['AMZN','Amazon'],['GOOGL','Alphabet'],['META','Meta'],['TSLA','Tesla'],['AVGO','Broadcom'],['AMD','AMD'],['NFLX','Netflix'],
+  ['ORCL','Oracle'],['CRM','Salesforce'],['ADBE','Adobe'],['INTC','Intel'],['QCOM','Qualcomm'],['MU','Micron'],['PLTR','Palantir'],['COIN','Coinbase'],['MSTR','MicroStrategy'],
+  ['UBER','Uber'],['SHOP','Shopify'],['SMCI','Supermicro'],['ARM','Arm'],['PYPL','PayPal'],['JPM','JPMorgan'],['BAC','Bank of America'],['GS','Goldman Sachs'],['V','Visa'],['MA','Mastercard'],
+  ['UNH','UnitedHealth'],['LLY','Eli Lilly'],['MRK','Merck'],['ABBV','AbbVie'],['PFE','Pfizer'],['XOM','Exxon'],['CVX','Chevron'],['WMT','Walmart'],['COST','Costco'],['HD','Home Depot'],
+  ['KO','Coca-Cola'],['PEP','PepsiCo'],['MCD','McDonald\'s'],['NKE','Nike'],['DIS','Disney'],['BA','Boeing'],['CAT','Caterpillar'],['GE','GE Aerospace'],['RIVN','Rivian'],['SOFI','SoFi'],['HOOD','Robinhood']];
+const PF_MK=[...PF_CRY.map(([b,n])=>({k:'BN:'+b+'USDT',n})),...PF_STK.map(([b,n])=>({k:'AL:'+b,n}))];
 const PF_TF=['1h','4h'];
 /* tres sistemas de libro, con sus parámetros clásicos (no se optimizan: así no se ajustan al pasado) */
 const PF_SYS={
   T:{name:'Tendencia',desc:'compra cuando la media de 20 está por encima de la de 50 y el precio por encima de la de 200 (en cuanto se cumplen las dos); sale cuando vuelve a cruzar hacia abajo o salta el stop móvil (3 ATR)',p:{f:20,s:50,l:200,stop:2,trail:3}},
   R:{name:'Retroceso',desc:'con el precio sobre la media de 200, compra cuando el RSI de 2 baja de 10 (caída corta dentro de la subida); sale al cerrar sobre la media de 5 o a las 10 velas',p:{l:200,lo:10,ex:5,max:10,stop:3}},
   B:{name:'Ruptura',desc:'compra cuando el cierre supera el máximo de las 55 velas anteriores; sale cuando cierra bajo el mínimo de las 20 anteriores',p:{hi:55,lo:20,stop:2}}};
-const PF_RISK=.06,PF_RMAX=.01; /* riesgo total si todo estuviera abierto a la vez, y máximo por operación */
+const PF_RISK=.06,PF_RMAX=.01,PF_RMIN=.005; /* riesgo total abierto a la vez como máximo, y riesgo por operación (entre 0,5 % y 1 %) */
 const pfOf=()=>S.pf||(S.pf={ver:0,at:0,combos:{},run:null,last:{},act:{}});
 const pfMode=()=>S.settings.engine!=='anterior';
 const pfId=(s,k,tf)=>s+'|'+k+'|'+tf;
@@ -179,8 +190,10 @@ async function pfValidate(why){
   try{
     pfMeta();
     for(const m of PF_MK){
+      if(m.k.startsWith('BN:')&&typeof gatePairs==='function'&&gatePairs()&&!gatePair(m.k)){for(const tf of PF_TF)for(const s in PF_SYS)combos[pfId(s,m.k,tf)]={k:m.k,tf,s,on:false,why:['no se puede comprar en Gate EU']};F.run.done++;continue;}
       try{await pfLoad(m.k,true);}catch(e){for(const tf of PF_TF)for(const s in PF_SYS)combos[pfId(s,m.k,tf)]={k:m.k,tf,s,on:false,why:['sin historia: '+((e&&e.message)||e)]};F.run.done++;continue;}
       for(const tf of PF_TF)for(const s in PF_SYS){const bars=PFH[m.k][tf]||[];combos[pfId(s,m.k,tf)]=Object.assign({k:m.k,tf,s},pfRobust(s,bars,m.k));await pfSleep(20);}
+      if(!PF_TF.some(tf=>Object.keys(PF_SYS).some(s=>combos[pfId(s,m.k,tf)].on)))delete PFH[m.k]; /* sin sistema activo: sus velas no se guardan (memoria del servidor) */
       F.run.done++;
     }
     const old=F.combos||{};
@@ -192,7 +205,9 @@ async function pfValidate(why){
   finally{PF_BUSY=false;}
 }
 /* riesgo por operación de cada sistema activo: el total (si todo estuviera abierto) no pasa del 6 % y ninguno pasa del 1 % */
-function pfRiskEach(){const n=Object.values(pfOf().combos).filter(c=>c.on&&!c.off).length;return n?Math.min(PF_RMAX,PF_RISK/n):0;}
+function pfRiskEach(){const n=Object.values(pfOf().combos).filter(c=>c.on&&!c.off).length;return n?Math.min(PF_RMAX,Math.max(PF_RMIN,PF_RISK/n)):0;}
+/* riesgo de lo que ya está abierto (lo que se perdería si saltaran todos los stops), en tanto por uno del capital */
+function pfRiskOpen(a){const e=typeof eq==='function'?eq(a):a.cash;if(!(e>0))return 0;return a.positions.filter(p=>p.sys).reduce((t,p)=>t+Math.max(0,(p.entry-p.stop)*p.qty),0)/e;}
 
 /* ---------- en vivo ---------- */
 function pfAgent(){return alive().find(a=>a.id===0)||alive()[0];}
@@ -207,6 +222,7 @@ async function pfOpen(a,c,id,I,i){
   if(a.positions.some(p=>p.sym===k))return 'ya hay una posición en '+pfMk(k).n;
   const price=await pfPx(k);if(!(price>0))return 'sin precio';
   const r=pfRiskEach(),T=TIER[a.tier]||{risk:1};if(!(r>0))return 'sin riesgo asignado';
+  if(pfRiskOpen(a)+r>PF_RISK+1e-9)return `ya hay ${Math.round(pfRiskOpen(a)*1000)/10} % del capital en riesgo en otras posiciones (máximo ${PF_RISK*100} %)`;
   const P={stopATR:sp.stop,riskPct:r/(T.risk||1),maxPosPct:.3,tpATR:2*sp.stop,maxHold:1e6,trailATR:sp.trail||3};
   const an={sym:k,side:'long',tf:c.tf,price,atr:I.atr[i],score:100,sysName:PF_SYS[c.s].name,pbFill:true};
   const err=openPosRaw(a,an,P);if(err)return err;

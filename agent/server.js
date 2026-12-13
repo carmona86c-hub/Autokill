@@ -171,7 +171,7 @@ const LAG = { max: 0, maxAt: 0, over5: 0, big: [] }; let lagLast = Date.now();
 setInterval(() => { const n = Date.now(), d = n - lagLast - 500; lagLast = n;
   if (d > LAG.max || n - LAG.maxAt > 3600e3) { LAG.max = Math.max(0, d); LAG.maxAt = n; }
   if (d > 5000) { LAG.over5++; LAG.big.unshift([new Date(n).toISOString().slice(11, 19), d]); LAG.big.length = Math.min(LAG.big.length, 8); log('Agente bloqueado', d, 'ms'); } }, 500).unref();
-const diag = () => ({ up_s: Math.round(process.uptime()), rss_mb: Math.round(process.memoryUsage().rss / 1048576), lag_max_ms: LAG.max, lag_over5s: LAG.over5, lag_big: LAG.big, state_ms: STATE_MS, kronos: (() => { try { return run('({ok:KR.ok,err:KR.err,asked:KR.asked,ms:KR.ms,loading:!!KR.loading})'); } catch (e) { return null; } })(), gate: (() => { try { return run('({pares:GATE.pairs?Object.keys(GATE.pairs).length:0,err:GATE.err,fallos:GATE.fails})'); } catch (e) { return null; } })(), alpaca: AL ? { practica: true, cuenta: AL.acct, err: AL.err, enviadas: AL.sent, fallos: AL.fails, ultimas: AL.last.slice(0, 5) } : null });
+const diag = () => ({ bolsa: { src: YH.src, why: YH.why, n: YH.n, err: YH.err }, up_s: Math.round(process.uptime()), rss_mb: Math.round(process.memoryUsage().rss / 1048576), lag_max_ms: LAG.max, lag_over5s: LAG.over5, lag_big: LAG.big, state_ms: STATE_MS, kronos: (() => { try { return run('({ok:KR.ok,err:KR.err,asked:KR.asked,ms:KR.ms,loading:!!KR.loading})'); } catch (e) { return null; } })(), gate: (() => { try { return run('({pares:GATE.pairs?Object.keys(GATE.pairs).length:0,err:GATE.err,fallos:GATE.fails})'); } catch (e) { return null; } })(), alpaca: AL ? { practica: true, cuenta: AL.acct, err: AL.err, enviadas: AL.sent, fallos: AL.fails, ultimas: AL.last.slice(0, 5) } : null });
 let STATE_MS = 0;
 async function handle(req, res) {
   const u = new URL(req.url, 'http://x');
@@ -205,7 +205,7 @@ async function handle(req, res) {
     }
     if (req.method === 'GET' && u.pathname === '/agent/state') {
       if (KEY && req.headers['x-agent-key'] !== KEY && u.searchParams.get('key') !== KEY) return send(res, 401, { error: 'clave incorrecta' });
-      const t0 = Date.now(), v = run('exportView()'); v.server = { saved: saveInfo, github: !!TOKEN, gate: (() => { try { return run('({pares:GATE.pairs?Object.keys(GATE.pairs).length:0,err:GATE.err})'); } catch (e) { return null; } })(), alpaca: AL ? { cuenta: AL.acct, err: AL.err, enviadas: AL.sent, fallos: AL.fails, ultimas: AL.last.slice(0, 5) } : null }; STATE_MS = Date.now() - t0;
+      const t0 = Date.now(), v = run('exportView()'); v.server = { saved: saveInfo, github: !!TOKEN, gate: (() => { try { return run('({pares:GATE.pairs?Object.keys(GATE.pairs).length:0,err:GATE.err})'); } catch (e) { return null; } })(), alpaca: AL ? { cuenta: AL.acct, err: AL.err, enviadas: AL.sent, fallos: AL.fails, ultimas: AL.last.slice(0, 5), datos: { src: YH.src, why: YH.why, n: YH.n, err: YH.err } } : null, bolsa: { src: YH.src, why: YH.why, n: YH.n, err: YH.err, at: YH.at } }; STATE_MS = Date.now() - t0;
       return send(res, 200, v);
     }
     if (req.method === 'POST' && u.pathname === '/agent/cmd') {
@@ -306,12 +306,84 @@ setInterval(async () => {
 const AL = (() => { const id = process.env.ALPACA_KEY_ID || '', sec = process.env.ALPACA_SECRET || '';
   if (!id || !sec || process.env.ALPACA_PAPER === 'no') return null;
   return { base: 'https://paper-api.alpaca.markets', h: { 'APCA-API-KEY-ID': id, 'APCA-API-SECRET-KEY': sec, 'Content-Type': 'application/json' }, acct: null, err: null, sent: 0, fails: 0, last: [] }; })();
-/* datos de mercado de Alpaca para el bot (ETF inversos): solo lectura de precios, con las claves del servidor */
-sandbox.alData = async p => {
-  if (!AL) throw new Error('sin claves de Alpaca');
+/* datos de mercado de bolsa para el bot: Alpaca (IEX) con las claves del servidor.
+   RESERVA (13/12): si Alpaca rechaza las claves (401/403) o no las hay, los mismos datos salen de Yahoo Finance
+   (gratis, sin claves) con la misma forma que los de Alpaca. Así la bolsa no se queda parada si caducan las claves:
+   del 4 al 13/12 Alpaca respondía 401 y el bot se quedó sin precios ni velas de las 75 acciones de la cartera. */
+const YH = { until: 0, why: null, n: 0, err: null, at: 0, warned: false, src: AL_KEYS() ? 'alpaca' : 'yahoo' };
+function AL_KEYS() { return !!(process.env.ALPACA_KEY_ID && process.env.ALPACA_SECRET && process.env.ALPACA_PAPER !== 'no'); }
+async function alDataRaw(p) {
   const ac = new AbortController(), tm = setTimeout(() => ac.abort(), 15000);
   try { const r = await fetch('https://data.alpaca.markets' + p, { headers: AL.h, signal: ac.signal }); const t = await r.text();
-    if (!r.ok) throw new Error('HTTP ' + r.status + ' Alpaca datos ' + t.slice(0, 120)); return JSON.parse(t); } finally { clearTimeout(tm); }
+    if (!r.ok) throw new Error('HTTP ' + r.status + ' Alpaca datos ' + t.replace(/\s+/g, ' ').slice(0, 120)); return JSON.parse(t); } finally { clearTimeout(tm); }
+}
+async function yhChart(sym, q) {
+  const ac = new AbortController(), tm = setTimeout(() => ac.abort(), 20000);
+  try {
+    let r, t;
+    for (const host of ['query1', 'query2']) {
+      r = await fetch(`https://${host}.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(sym)}?${q}&includePrePost=false&events=div%2Csplit`, { headers: { 'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36', Accept: 'application/json' }, signal: ac.signal });
+      t = await r.text(); if (r.ok) break;
+    }
+    if (!r.ok) throw new Error('HTTP ' + r.status + ' Yahoo ' + t.replace(/\s+/g, ' ').slice(0, 100));
+    const j = JSON.parse(t), x = j && j.chart && j.chart.result && j.chart.result[0];
+    if (!x) throw new Error('Yahoo sin datos de ' + sym + ((j && j.chart && j.chart.error && ': ' + j.chart.error.description) || ''));
+    return x;
+  } finally { clearTimeout(tm); }
+}
+/* barras de Yahoo con forma de Alpaca. Las de 1 h de Yahoo empiezan a y media (9:30, 10:30… 15:30): se etiquetan
+   en la hora en punto anterior, como las de Alpaca, para que el filtro de sesión y las velas de 4 h (9:30-13:30 y 13:30-16:00) cuadren */
+const YH_IV = { '1Min': ['1m', 7], '5Min': ['5m', 59], '15Min': ['15m', 59], '1Hour': ['60m', 729], '4Hour': ['60m', 729], '1Day': ['1d', 3650] };
+async function yhBars(sym, tf, start) {
+  const [iv, maxD] = YH_IV[tf] || YH_IV['1Hour'], now = Date.now();
+  const p1 = Math.floor(Math.max(start || 0, now - maxD * 864e5) / 1000), x = await yhChart(sym, `interval=${iv}&period1=${p1}&period2=${Math.floor(now / 1000)}`);
+  const ts = x.timestamp || [], q = (x.indicators && x.indicators.quote && x.indicators.quote[0]) || {}, reg = (x.meta && x.meta.currentTradingPeriod && x.meta.currentTradingPeriod.regular) || null;
+  const ms = { '1m': 6e4, '5m': 3e5, '15m': 9e5, '60m': 36e5, '1d': 864e5 }[iv], shift = iv === '60m' ? 30 * 60e3 : 0;
+  let bars = [];
+  for (let i = 0; i < ts.length; i++) {
+    const o = q.open && q.open[i], h = q.high && q.high[i], l = q.low && q.low[i], c = q.close && q.close[i];
+    if (!(o > 0 && h > 0 && l > 0 && c > 0)) continue;
+    const t0 = ts[i] * 1000;
+    /* la última barra puede estar formándose: solo cuenta cuando ha cerrado de verdad (su hora o el cierre de la sesión) */
+    if (i === ts.length - 1 && iv !== '1d') { const end = Math.min(t0 + ms, reg && t0 >= reg.start * 1000 ? reg.end * 1000 : Infinity); if (now < end) continue; }
+    bars.push({ t: new Date(t0 - (iv === '60m' && new Date(t0).getUTCMinutes() === 30 ? shift : 0)).toISOString(), o, h, l, c, v: (q.volume && q.volume[i]) || 0 });
+  }
+  if (tf === '4Hour') { const g = new Map(); for (const b of bars) { const t = Date.parse(b.t), k = t - t % 144e5, a = g.get(k);
+      if (!a) g.set(k, { t: new Date(k).toISOString(), o: b.o, h: b.h, l: b.l, c: b.c, v: b.v }); else { a.h = Math.max(a.h, b.h); a.l = Math.min(a.l, b.l); a.c = b.c; a.v += b.v; } }
+    bars = [...g.values()]; }
+  return bars;
+}
+async function yhPool(list, n, f) { const out = {}; let i = 0; await Promise.all(Array.from({ length: Math.min(n, list.length) }, async () => { while (i < list.length) { const s = list[i++]; try { out[s] = await f(s); } catch (e) { YH.err = e.message; } } })); return out; }
+/* traduce las tres consultas de datos de Alpaca que usa la app */
+async function yhAlData(p) {
+  const u = new URL('https://x' + p), syms = (u.searchParams.get('symbols') || '').split(',').filter(Boolean);
+  YH.n++; YH.at = Date.now();
+  let m = u.pathname.match(/^\/v2\/stocks\/([^/]+)\/bars$/);
+  if (m) { const st = Date.parse(u.searchParams.get('start') || '') || 0; const bars = await yhBars(decodeURIComponent(m[1]), u.searchParams.get('timeframe') || '1Hour', st); YH.err = null; return { bars, symbol: m[1], next_page_token: null }; }
+  if (u.pathname === '/v2/stocks/trades/latest') {
+    const r = await yhPool(syms, 4, async s => { const x = await yhChart(s, 'interval=1m&range=1d'), mt = x.meta || {}; return +mt.regularMarketPrice > 0 ? { p: +mt.regularMarketPrice, t: new Date((mt.regularMarketTime || 0) * 1000).toISOString(), s: 0 } : null; });
+    const trades = {}; for (const s in r) if (r[s]) trades[s] = r[s]; if (!Object.keys(trades).length && syms.length) throw new Error('Yahoo sin precios (' + (YH.err || 'vacío') + ')'); return { trades };
+  }
+  if (u.pathname === '/v2/stocks/snapshots') {
+    const r = await yhPool(syms, 4, async s => { const x = await yhChart(s, 'interval=1d&range=5d'), mt = x.meta || {}, q = (x.indicators && x.indicators.quote && x.indicators.quote[0]) || {}, n = (x.timestamp || []).length;
+      const p = +mt.regularMarketPrice || 0, v = (q.volume && q.volume[n - 2]) || (q.volume && q.volume[n - 1]) || 0, pc = +(mt.chartPreviousClose || mt.previousClose || 0);
+      return p > 0 ? { latestTrade: { p, t: new Date((mt.regularMarketTime || 0) * 1000).toISOString() }, dailyBar: { c: p, v: (q.volume && q.volume[n - 1]) || 0 }, prevDailyBar: { c: pc || p, v } } : null; });
+    const o = {}; for (const s in r) if (r[s]) o[s] = r[s]; return o;
+  }
+  throw new Error('consulta de datos de bolsa no traducida a Yahoo: ' + u.pathname);
+}
+function yhWarn(why) {
+  YH.src = 'yahoo'; YH.why = why; if (YH.warned) return; YH.warned = true; log('Datos de bolsa: Alpaca no los da (' + why + '); se usan los de Yahoo Finance.');
+  const msg = AL ? `Alpaca rechaza las claves del servidor (${why.slice(0, 40)}): no llegaban precios ni velas de bolsa. Desde ahora los precios y velas de las acciones salen de Yahoo Finance (gratis, sin claves) y la bolsa vuelve a funcionar. Para volver a copiar las órdenes en la cuenta de práctica de Alpaca: en Alpaca (modo Paper) genera claves nuevas y ponlas en Render como ALPACA_KEY_ID y ALPACA_SECRET.`
+    : 'El servidor no tiene claves de Alpaca: los precios y velas de bolsa salen de Yahoo Finance (gratis, sin claves).';
+  try { ctx.__yhMsg = msg; run('try{L(null,"info",__yhMsg);}catch(e){}'); } catch (e) { }
+}
+sandbox.alData = async p => {
+  if (AL && Date.now() >= YH.until) {
+    try { const j = await alDataRaw(p); if (YH.src !== 'alpaca') { log('Datos de bolsa: Alpaca vuelve a responder.'); YH.warned = false; } YH.src = 'alpaca'; YH.why = null; return j; }
+    catch (e) { if (!/HTTP (401|403)\b/.test(e.message || '')) throw e; YH.until = Date.now() + 15 * 60e3; yhWarn(e.message.replace(/ Alpaca datos.*/, '').trim() + ' (claves no válidas)'); }
+  } else if (!AL) yhWarn('sin claves');
+  return yhAlData(p);
 };
 async function alCall(method, path, body) {
   const r = await fetch(AL.base + path, { method, headers: AL.h, body: body ? JSON.stringify(body) : undefined });

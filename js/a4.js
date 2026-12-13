@@ -307,8 +307,10 @@ function brokersBox(){
   let h='';
   if(isMix()){const G=typeof SRV!=='undefined'&&SRV.gate,n=G?G.pares:(GATE.pairs?Object.keys(GATE.pairs).length:0),er=G?G.err:GATE.err;
     h+=row(n>0,'Gate EU · cripto',n>0?`${n} pares en USDC · ${(gateFee()*100).toFixed(2).replace('.',',')} % por orden · solo compra (contado)`:er?'sin respuesta ('+esc(er)+')':'cargando pares…');}
-  if(isAlpaca()){const A=typeof SRV!=='undefined'&&SRV.alpaca,c=A&&A.cuenta;
-    h+=row(!!(c&&c.status==='ACTIVE'),'Alpaca · acciones',c?`cuenta de práctica ${c.status==='ACTIVE'?'activa':esc(c.status||'')} · ${money(+c.equity||0)} · ${A.enviadas||0} órdenes copiadas${A.fallos?' · '+A.fallos+' fallidas':''}`
+  if(isAlpaca()){const A=typeof SRV!=='undefined'&&SRV.alpaca,c=A&&A.cuenta,bad=!!(A&&A.err&&/\b40[13]\b/.test(A.err)),D=A&&A.datos;
+    if(D&&D.src==='yahoo')h+=row(!D.err,'Precios de bolsa',`de Yahoo Finance (reserva: Alpaca no los da${D.why?' · '+esc(D.why):''})${D.err?' · último error: '+esc(D.err):''}`);
+    if(bad)h+=row(false,'Alpaca · claves','rechazadas ('+esc(A.err)+'): genera claves nuevas de Paper en Alpaca y ponlas en Render (ALPACA_KEY_ID y ALPACA_SECRET)');
+    else h+=row(!!(c&&c.status==='ACTIVE'),'Alpaca · acciones',c?`cuenta de práctica ${c.status==='ACTIVE'?'activa':esc(c.status||'')} · ${money(+c.equity||0)} · ${A.enviadas||0} órdenes copiadas${A.fallos?' · '+A.fallos+' fallidas':''}`
       :A&&A.err?'sin conexión ('+esc(A.err)+')':REM.on?'el servidor no tiene las claves de Alpaca':'conectada solo desde el servidor 24/7 (Ajustes → «Ver el del servidor»)');}
   else h+=row(false,'IBKR · acciones','simulado con sus comisiones y reglas reales (sin conexión con IBKR)');
   return `<div class="lbl" style="margin:10px 0 2px">Dónde opera (brókers)</div>`+h;

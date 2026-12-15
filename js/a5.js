@@ -69,8 +69,13 @@ function applyCmd(c,a){
     case 'prune':{const n=pruneDead(true);return ok(n?`${n} hijo(s) retirado(s); su dinero volvió al capital del padre.`:'No hay hijos muertos sin posiciones que retirar.');}
     case 'possell':{let ag=null,p=null;S.agents.forEach(x=>x.positions.forEach(q=>{if(q.sym===a.sym&&String(q.openedAt)===String(a.t)){ag=x;p=q;}}));
       if(!p)return no('Esa posición ya no está abierta.');
-      if(!sessOpen(sessOf(p.sym),Date.now()))return no('Ese mercado está cerrado ahora: no se puede vender hasta que abra.');
-      if(!pxFresh(p.sym,90000))return no('No hay precio actual de '+base(p.sym)+' ahora mismo; prueba en unos segundos.');
+      /* mercado cerrado o sin precio: la venta queda apuntada y se hace sola al abrir (15/12). Pedirla otra vez la anula */
+      const cerrado=!sessOpen(sessOf(p.sym),Date.now()),sinPx=!pxFresh(p.sym,90000);
+      if(cerrado||sinPx){
+        if(p.sellOpen){delete p.sellOpen;L(ag,'info',`${base(p.sym)}: venta al abrir anulada a mano.`);return ok('Venta al abrir anulada: la posición sigue abierta.');}
+        p.sellOpen=Date.now();const no2=cerrado?nextOpen(sessOf(p.sym)):0,cu=no2?new Date(no2).toLocaleString('es-ES',{weekday:'long',hour:'2-digit',minute:'2-digit',timeZone:'Europe/Madrid'}):'';
+        L(ag,'info',`${base(p.sym)}: venta manual apuntada; ${cerrado?'se hará en cuanto abra el mercado'+(cu?' ('+cu+', hora de España)':''):'se hará en cuanto haya precio actual'}.`);
+        return ok(cerrado?`Mercado cerrado: ${base(p.sym)} se venderá sola en cuanto abra${cu?' ('+cu+')':''}.`:`Sin precio ahora: ${base(p.sym)} se venderá en cuanto llegue el precio.`);}
       const n0=ag.closed.length;closePos(ag,p,'venta manual',undefined,'manual');const t=ag.closed.length>n0?ag.closed[0]:null;
       return ok(t?`Vendido ${base(p.sym)} a ${px(t.exit)}: ${sgn(t.pnl)} limpios.`:'Vendido.');}
     case 'mode':{const v=a.cap==null||a.cap===''?null:Math.round(+a.cap*100)/100;

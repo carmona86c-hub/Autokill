@@ -139,5 +139,8 @@ const showTab=t=>{const b=q(`nav button[data-t="${t}"]`);if(b)b.click();};
   const t=$('tMode');t.classList.remove('on');t.setAttribute('aria-expanded',String(modeOpen));$('tModeL').textContent='Modo '+(modeOpen?'▴':'▾');$('tModeV').textContent='Cartera';
   const box=$('modeDrop');box.hidden=!modeOpen;if(!modeOpen)return;const ae=document.activeElement;if(ae&&ae.id==='mlIn')return;box.innerHTML=pfModeBox();};}
 if(typeof mkDetail==='function'){const k0=mkDetail;mkDetail=function(){const r=k0.apply(this,arguments);if(pfMode()&&MK.open){setTitle(C['Motor del agente · análisis'],'Cartera de sistemas · este activo');$('mkAn').innerHTML=pfAsset(MK.open);try{const k=(document.getElementById('cmBox')||{}).dataset;const kk=k&&k.k;if(kk&&REM.on&&!CMC[kk]&&!(SRV.comite&&!SRV.comite.on)){CMC[kk]={};cmFetch(kk,true);}}catch(e){}}else setTitle(C['Motor del agente · análisis'],null);return r;};}
+/* ventas manuales apuntadas con el mercado cerrado: se hacen en cuanto abre y hay precio (solo donde se opera de verdad: servidor o app sin servidor) */
+setInterval(()=>{try{if(typeof REM!=='undefined'&&REM.on)return;if(typeof srvLive==='function'&&srvLive())return;
+  for(const a of S.agents)for(const p of a.positions.filter(q=>q.sellOpen))if(isOpen(p.sym)&&pxFresh(p.sym,90000))closePos(a,p,'venta manual (apuntada con el mercado cerrado)',undefined,'manual');}catch(e){}},20e3);
 try{apply();render();}catch(e){}
 })();

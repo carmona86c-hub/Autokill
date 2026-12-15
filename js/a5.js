@@ -264,7 +264,8 @@ function renderSrv(){
   /* el agente guarda en GitHub cada 10 min y en cada operación: si ese guardado es reciente, el agente SIGUE operando;
      lo que falla es solo la conexión entre este móvil y el servidor */
   if(g&&Date.now()-g<13*60e3){$('srvTitle').textContent='El servidor tarda en contestar';
-    $('srvMsg').textContent='El servidor '+why+', pero el agente sigue operando: guardó su estado hace '+agoTxt(Date.now()-g)+' ('+clock(g)+'). Solo falla la conexión entre este dispositivo y el servidor (red móvil o servidor ocupado); la app reintenta sola.';
+    $('srvMsg').textContent=/^responde/.test(why)?'El servidor '+why+'. Sigue guardando su estado (hace '+agoTxt(Date.now()-g)+', '+clock(g)+') y la cartera sigue funcionando, pero su bucle principal va con retraso. Se corrige solo; si dura más de 1 h, avísame.'
+      :'El servidor '+why+', pero el agente sigue operando: guardó su estado hace '+agoTxt(Date.now()-g)+' ('+clock(g)+'). Solo falla la conexión entre este dispositivo y el servidor (red móvil o servidor ocupado); la app reintenta sola.';
     ghLastSave().then(v=>{if(v&&v!==g)renderSrv();});return;}
   $('srvTitle').textContent='El agente 24/7 no está funcionando';
   $('srvMsg').textContent='El servidor '+why+'. Mientras tanto no se abre ni se cierra ninguna operación y los stops no se vigilan.'+last+

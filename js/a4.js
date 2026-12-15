@@ -27,7 +27,10 @@ async function tick(manual){
     const now=Date.now(),live=srvLive(),act=S.running&&alive().length>0&&!live;
     if(live){ui.summary='El agente del servidor 24/7 está funcionando: este dispositivo no opera por su cuenta (Ajustes → «Ver el del servidor»). Los stops de lo que tenga abierto aquí se siguen vigilando.';ui.reasons='';}
     if(act&&now-S.lastSeen>120000)L(null,'pause',`Pausa de ${Math.round((now-S.lastSeen)/60000)} min (app cerrada o en segundo plano): no se operó. Todo lo aprendido y las posiciones siguen guardados; ahora se revisan con el precio actual.`);
-    if(!market.universe.length||now-market.uniAt>30*60e3)await loadUniverse();else await pollPrices();
+    /* 15/12: una consulta de precios lenta (Yahoo en cola) dejó este bucle parado 3 h y sin vigilar stops.
+       Ahora nada de lo que se espera aquí puede tardar más de 30 s: si no llega, se sigue con el último precio */
+    const lim=(pr,ms)=>Promise.race([pr,new Promise(r=>setTimeout(r,ms))]);
+    if(!market.universe.length||now-market.uniAt>30*60e3)await lim(loadUniverse(),45000);else await lim(pollPrices(),30000);
     if(!market.universe.length){market.err='sin mercados';throw new Error('sin mercados');}
     wsSync();
     /* los stops y objetivos se vigilan siempre, también con el agente en pausa */
@@ -36,7 +39,7 @@ async function tick(manual){
       const due=!manual&&now>=nextScan;
       if(due||manual){
         const need=tf=>!market.k[tf]||!Object.keys(market.k[tf]).length||Math.floor(Date.now()/TF_MS[tf])!==(market.kAt||{})[tf];
-        if(due||need(S.settings.tf))await Promise.all(tfs().filter(tf=>tf===S.settings.tf?true:need(tf)).map(tf=>fetchKlines(tf).catch(()=>{})));
+        if(!(typeof pfMode==='function'&&pfMode())&&(due||need(S.settings.tf)))await lim(Promise.all(tfs().filter(tf=>tf===S.settings.tf?true:need(tf)).map(tf=>fetchKlines(tf).catch(()=>{}))),90000);
         ui.krQ=[];
         if(due){alive().forEach(a=>agentScan(a,false));alive().forEach(a=>{maybeSpawn(a);maybeEvolve(a);});capStudy();const m=TF_MS[S.settings.tf];nextScan=Math.ceil(Date.now()/m)*m+4000;}
         else alive().forEach(a=>agentScan(a,true));

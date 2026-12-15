@@ -364,7 +364,8 @@ const HIGHER={'1m':'5m','5m':'15m','15m':'1h'};
 /* y, si está activado, 4 horas: solo para criptos (24 h). Las acciones de IBKR se venden antes del cierre y no da tiempo a una operación de días */
 const tfs=()=>[...new Set([S.settings.tf,HIGHER[S.settings.tf],'1h'].concat(S.settings.use4h?['4h']:[]))]; /* 'auto': se analizan siempre; el bot decide si opera con ellas */
 const tf4ok=k=>sessOf(k)==='24x7'&&!isBS(k)&&catOf(k)==='Cripto';
-const kOf=(tf,k)=>(market.k[tf]||{})[k];
+/* si el sistema anterior no tiene velas de ese mercado, se usan las de la cartera (las del gráfico de cada posición) */
+const kOf=(tf,k)=>(market.k[tf]||{})[k]||(typeof PFH!=='undefined'&&PFH[k]&&PFH[k][tf])||undefined;
 
 /* ---------- estado ---------- */
 function newAgent(o){return Object.assign({id:0,name:'Automaton',gen:0,parentId:null,born:Date.now(),params:{...DEF_PARAMS},initial:1000,cash:1000,reserve:0,swept:0,positions:[],closed:[],status:'alive',tier:'normal',cooldown:{},hist:[],peak:1000,maxDD:0,lastHist:0,lastSpawn:0,lastAdopt:0,life:'alive',events:[],inbox:[],spec:'Todo',genesis:null,constitution:null,constHash:null},o);}

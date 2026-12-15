@@ -73,7 +73,7 @@ function applyCmd(c,a){
       const cerrado=!sessOpen(sessOf(p.sym),Date.now()),sinPx=!pxFresh(p.sym,90000);
       if(cerrado||sinPx){
         if(p.sellOpen){delete p.sellOpen;L(ag,'info',`${base(p.sym)}: venta al abrir anulada a mano.`);return ok('Venta al abrir anulada: la posición sigue abierta.');}
-        p.sellOpen=Date.now();const no2=cerrado?nextOpen(sessOf(p.sym)):0,cu=no2?new Date(no2).toLocaleString('es-ES',{weekday:'long',hour:'2-digit',minute:'2-digit',timeZone:'Europe/Madrid'}):'';
+        p.sellOpen=Date.now();const no2=cerrado?nextOpen(sessOf(p.sym)):0,cu=no2?new Date(Math.floor(no2/300000)*300000).toLocaleString('es-ES',{weekday:'long',hour:'2-digit',minute:'2-digit',timeZone:'Europe/Madrid'}):'';
         L(ag,'info',`${base(p.sym)}: venta manual apuntada; ${cerrado?'se hará en cuanto abra el mercado'+(cu?' ('+cu+', hora de España)':''):'se hará en cuanto haya precio actual'}.`);
         return ok(cerrado?`Mercado cerrado: ${base(p.sym)} se venderá sola en cuanto abra${cu?' ('+cu+')':''}.`:`Sin precio ahora: ${base(p.sym)} se venderá en cuanto llegue el precio.`);}
       const n0=ag.closed.length;closePos(ag,p,'venta manual',undefined,'manual');const t=ag.closed.length>n0?ag.closed[0]:null;

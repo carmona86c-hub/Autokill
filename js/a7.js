@@ -200,7 +200,7 @@ async function pfValidate(why,only){
     const old=F.combos||{};
     for(const id in combos){const o=old[id];if(o&&o.live)combos[id].live=o.live;}
     if(part){const nw=Object.assign({},old,combos),on=Object.values(combos).filter(c=>c.on),still=Object.values(combos).filter(c=>pfNoHist(c)).length;F.combos=nw;F.run=null;
-      if(still<Object.keys(combos).length)L(null,'evolve',`Cartera de sistemas: se vuelven a probar ${MK.length} mercados que se habían quedado sin velas por un fallo de datos (${why}). Pasan las pruebas ${on.length}: ${on.map(c=>PF_SYS[c.s].name+' en '+pfMk(c.k).n+' '+c.tf).join(', ')||'ninguno'}.${still?` Siguen sin velas ${Math.round(still/(PF_TF.length*Object.keys(PF_SYS).length))} mercados; se reintenta en 1 h.`:''} En total operan ${Object.values(nw).filter(c=>c.on&&!c.off).length} sistemas.`);
+      if(still<Object.keys(combos).length)L(null,'evolve',`Cartera de sistemas: se vuelven a probar ${MK.length} mercados que se habían quedado sin velas por un fallo de datos (${why}). Pasan las pruebas ${on.length}: ${on.map(c=>PF_SYS[c.s].name+' en '+pfMk(c.k).n+' '+c.tf).join(', ')||'ninguno'}.${still?` Siguen sin velas ${Math.round(still/(PF_TF.length*Object.keys(PF_SYS).length))} mercados; se reintenta en 20 min.`:''} En total operan ${Object.values(nw).filter(c=>c.on&&!c.off).length} sistemas.`);
       return;}
     F.combos=combos;F.ver=PF_VER;F.at=Date.now();F.run=null;
     const on=Object.values(combos).filter(c=>c.on);
@@ -364,8 +364,8 @@ async function pfTick(){
     pfMeta();
     if(PF_BUSY)return;
     if((F.ver!==PF_VER||!F.at||now-F.at>7*864e5)&&!(F.retry>now)){await pfValidate(F.at?'revisión semanal':'primera validación');return;}
-    /* mercados que se quedaron sin velas por un fallo de datos (p. ej. Alpaca 401 del 4 al 13/12): se reintentan cada hora, sin esperar a la semana */
-    if(now-(F.missAt||0)>3600e3){const miss=[...new Set(Object.values(F.combos).filter(pfNoHist).map(c=>c.k))];if(miss.length){F.missAt=now;await pfValidate('reintento cada hora',miss);return;}}
+    /* mercados que se quedaron sin velas por un fallo de datos (p. ej. Alpaca 401 del 4 al 13/12): se reintentan cada 20 min, sin esperar a la semana */
+    if(now-(F.missAt||0)>20*60e3){const miss=[...new Set(Object.values(F.combos).filter(pfNoHist).map(c=>c.k))];if(miss.length){F.missAt=now;await pfValidate('reintento cada 20 min',miss);return;}}
     if(now-PF_T>4*60e3){PF_T=now;for(const m of PF_MK){if(!Object.values(F.combos).some(c=>c.k===m.k&&(c.on||pfPos(pfAgent()||{positions:[]},pfId(c.s,c.k,c.tf)))))continue;try{await pfLoad(m.k,!PFH[m.k]);}catch(e){}}}
     await pfStep();pfJudge();pfIdle();
   }catch(e){try{reportErr(e);}catch(x){}}

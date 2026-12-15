@@ -402,7 +402,8 @@ function yhWarn(why) {
   YH.src = 'yahoo'; YH.why = why; if (YH.warned) return; YH.warned = true; log('Datos de bolsa: Alpaca no los da (' + why + '); se usan los de Yahoo Finance.');
   const msg = AL ? `Alpaca rechaza las claves del servidor (${why.slice(0, 40)}): no llegaban precios ni velas de bolsa. Desde ahora los precios y velas de las acciones salen de Yahoo Finance (gratis, sin claves) y la bolsa vuelve a funcionar. Para volver a copiar las órdenes en la cuenta de práctica de Alpaca: en Alpaca (modo Paper) genera claves nuevas y ponlas en Render como ALPACA_KEY_ID y ALPACA_SECRET.`
     : 'El servidor no tiene claves de Alpaca: los precios y velas de bolsa salen de Yahoo Finance (gratis, sin claves).';
-  try { ctx.__yhMsg = msg; run('try{L(null,"info",__yhMsg);}catch(e){}'); } catch (e) { }
+  /* una sola vez al día en el registro, aunque el servidor se reinicie (antes salía en cada despliegue) */
+  try { ctx.__yhMsg = msg; run('try{if(!(S.log||[]).some(l=>String(l.m||l.msg||"").slice(0,30)===__yhMsg.slice(0,30)&&Date.now()-l.t<864e5))L(null,"info",__yhMsg);}catch(e){}'); } catch (e) { }
 }
 sandbox.alData = async p => {
   if (AL && Date.now() >= YH.until) {

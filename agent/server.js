@@ -317,7 +317,18 @@ async function alDataRaw(p) {
   try { const r = await fetch('https://data.alpaca.markets' + p, { headers: AL.h, signal: ac.signal }); const t = await r.text();
     if (!r.ok) throw new Error('HTTP ' + r.status + ' Alpaca datos ' + t.replace(/\s+/g, ' ').slice(0, 120)); return JSON.parse(t); } finally { clearTimeout(tm); }
 }
-async function yhChart(sym, q) {
+/* Yahoo corta (429) si se le pregunta mucho: como mucho una consulta cada 2 s, cada respuesta se guarda un rato
+   y, si aun así corta, se le deja en paz 15 min (15/12: con el precio de cada acción cada pocos segundos llegó a 3.000 consultas al día) */
+const YQ = { next: 0, pause: 0, cache: new Map() };
+async function yhChart(sym, q, ttl) {
+  const key = sym + '?' + q, hit = YQ.cache.get(key);
+  if (hit && Date.now() - hit.at < (ttl || 0)) return hit.x;
+  if (Date.now() < YQ.pause) { if (hit) return hit.x; throw new Error('Yahoo en pausa por exceso de consultas (429) hasta las ' + new Date(YQ.pause).toISOString().slice(11, 16) + ' UTC'); }
+  const wait = Math.max(0, YQ.next - Date.now()); YQ.next = Math.max(Date.now(), YQ.next) + 2000; if (wait) await new Promise(r => setTimeout(r, wait));
+  const x = await yhChart0(sym, q).catch(e => { if (/HTTP 429/.test(e.message)) { YQ.pause = Date.now() + 15 * 60e3; if (hit) return hit.x; } throw e; });
+  if (YQ.cache.size > 2000) YQ.cache.clear(); YQ.cache.set(key, { at: Date.now(), x }); return x;
+}
+async function yhChart0(sym, q) {
   const ac = new AbortController(), tm = setTimeout(() => ac.abort(), 20000);
   try {
     let r, t;
@@ -336,7 +347,7 @@ async function yhChart(sym, q) {
 const YH_IV = { '1Min': ['1m', 7], '5Min': ['5m', 59], '15Min': ['15m', 59], '1Hour': ['60m', 729], '4Hour': ['60m', 729], '1Day': ['1d', 3650] };
 async function yhBars(sym, tf, start) {
   const [iv, maxD] = YH_IV[tf] || YH_IV['1Hour'], now = Date.now();
-  const p1 = Math.floor(Math.max(start || 0, now - maxD * 864e5) / 1000), x = await yhChart(sym, `interval=${iv}&period1=${p1}&period2=${Math.floor(now / 1000)}`);
+  const p1 = Math.floor(Math.max(start || 0, now - maxD * 864e5) / 1000), x = await yhChart(sym, `interval=${iv}&period1=${Math.floor(p1 / 3600) * 3600}&period2=${Math.floor(now / 60e3) * 60}`, 2 * 60e3);
   const ts = x.timestamp || [], q = (x.indicators && x.indicators.quote && x.indicators.quote[0]) || {}, reg = (x.meta && x.meta.currentTradingPeriod && x.meta.currentTradingPeriod.regular) || null;
   const ms = { '1m': 6e4, '5m': 3e5, '15m': 9e5, '60m': 36e5, '1d': 864e5 }[iv], shift = iv === '60m' ? 30 * 60e3 : 0;
   let bars = [];
@@ -361,11 +372,16 @@ async function yhAlData(p) {
   let m = u.pathname.match(/^\/v2\/stocks\/([^/]+)\/bars$/);
   if (m) { const st = Date.parse(u.searchParams.get('start') || '') || 0; const bars = await yhBars(decodeURIComponent(m[1]), u.searchParams.get('timeframe') || '1Hour', st); YH.err = null; return { bars, symbol: m[1], next_page_token: null }; }
   if (u.pathname === '/v2/stocks/trades/latest') {
-    const r = await yhPool(syms, 4, async s => { const x = await yhChart(s, 'interval=1m&range=1d'), mt = x.meta || {}; return +mt.regularMarketPrice > 0 ? { p: +mt.regularMarketPrice, t: new Date((mt.regularMarketTime || 0) * 1000).toISOString(), s: 0 } : null; });
+    const usOpen = (() => { try { return run(`sessOpen('us',Date.now())`); } catch (e) { return true; } })();
+    /* solo se consultan los que llevan más tiempo sin precio (5 por llamada, nunca dos tandas a la vez); el resto, con su último precio */
+    const ttl = usOpen ? 60e3 : 15 * 60e3, ck = s => YQ.cache.get(s + '?interval=1m&range=1d'), age = s => { const h = ck(s); return h ? Date.now() - h.at : Infinity; };
+    const stale = YQ.busy ? [] : syms.filter(s => age(s) >= ttl).sort((a, b) => age(b) - age(a)).slice(0, 5);
+    YQ.busy = stale.length > 0; let r;
+    try { r = await yhPool(syms, 1, async s => { const h = ck(s); if (!stale.includes(s) && !h) return null; const x = stale.includes(s) ? await yhChart(s, 'interval=1m&range=1d', ttl) : h.x, mt = x.meta || {}; return +mt.regularMarketPrice > 0 ? { p: +mt.regularMarketPrice, t: new Date((mt.regularMarketTime || 0) * 1000).toISOString(), s: 0 } : null; }); } finally { if (stale.length) YQ.busy = false; }
     const trades = {}; for (const s in r) if (r[s]) trades[s] = r[s]; if (!Object.keys(trades).length && syms.length) throw new Error('Yahoo sin precios (' + (YH.err || 'vacío') + ')'); return { trades };
   }
   if (u.pathname === '/v2/stocks/snapshots') {
-    const r = await yhPool(syms, 4, async s => { const x = await yhChart(s, 'interval=1d&range=5d'), mt = x.meta || {}, q = (x.indicators && x.indicators.quote && x.indicators.quote[0]) || {}, n = (x.timestamp || []).length;
+    const r = await yhPool(syms, 1, async s => { const x = await yhChart(s, 'interval=1d&range=5d', 10 * 60e3), mt = x.meta || {}, q = (x.indicators && x.indicators.quote && x.indicators.quote[0]) || {}, n = (x.timestamp || []).length;
       const p = +mt.regularMarketPrice || 0, v = (q.volume && q.volume[n - 2]) || (q.volume && q.volume[n - 1]) || 0, pc = +(mt.chartPreviousClose || mt.previousClose || 0);
       return p > 0 ? { latestTrade: { p, t: new Date((mt.regularMarketTime || 0) * 1000).toISOString() }, dailyBar: { c: p, v: (q.volume && q.volume[n - 1]) || 0 }, prevDailyBar: { c: pc || p, v } } : null; });
     const o = {}; for (const s in r) if (r[s]) o[s] = r[s]; return o;

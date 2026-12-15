@@ -1,0 +1,8 @@
+{
+  "name": "automaton-agent",
+  "private": true,
+  "description": "Agente 24/7 de Automaton (servidor de Render)",
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.21.0"
+  }
+}

@@ -171,7 +171,7 @@ const LAG = { max: 0, maxAt: 0, over5: 0, big: [] }; let lagLast = Date.now();
 setInterval(() => { const n = Date.now(), d = n - lagLast - 500; lagLast = n;
   if (d > LAG.max || n - LAG.maxAt > 3600e3) { LAG.max = Math.max(0, d); LAG.maxAt = n; }
   if (d > 5000) { LAG.over5++; LAG.big.unshift([new Date(n).toISOString().slice(11, 19), d]); LAG.big.length = Math.min(LAG.big.length, 8); log('Agente bloqueado', d, 'ms'); } }, 500).unref();
-const diag = () => ({ bolsa: { src: YH.src, why: YH.why, n: YH.n, err: YH.err }, up_s: Math.round(process.uptime()), rss_mb: Math.round(process.memoryUsage().rss / 1048576), lag_max_ms: LAG.max, lag_over5s: LAG.over5, lag_big: LAG.big, state_ms: STATE_MS, kronos: (() => { try { return run('({ok:KR.ok,err:KR.err,asked:KR.asked,ms:KR.ms,loading:!!KR.loading})'); } catch (e) { return null; } })(), gate: (() => { try { return run('({pares:GATE.pairs?Object.keys(GATE.pairs).length:0,err:GATE.err,fallos:GATE.fails})'); } catch (e) { return null; } })(), alpaca: AL ? { practica: true, cuenta: AL.acct, err: AL.err, enviadas: AL.sent, fallos: AL.fails, ultimas: AL.last.slice(0, 5) } : null });
+const diag = () => ({ comite: CM.status(), bolsa: { src: YH.src, why: YH.why, n: YH.n, err: YH.err }, up_s: Math.round(process.uptime()), rss_mb: Math.round(process.memoryUsage().rss / 1048576), lag_max_ms: LAG.max, lag_over5s: LAG.over5, lag_big: LAG.big, state_ms: STATE_MS, kronos: (() => { try { return run('({ok:KR.ok,err:KR.err,asked:KR.asked,ms:KR.ms,loading:!!KR.loading})'); } catch (e) { return null; } })(), gate: (() => { try { return run('({pares:GATE.pairs?Object.keys(GATE.pairs).length:0,err:GATE.err,fallos:GATE.fails})'); } catch (e) { return null; } })(), alpaca: AL ? { practica: true, cuenta: AL.acct, err: AL.err, enviadas: AL.sent, fallos: AL.fails, ultimas: AL.last.slice(0, 5) } : null });
 let STATE_MS = 0;
 async function handle(req, res) {
   const u = new URL(req.url, 'http://x');
@@ -203,9 +203,19 @@ async function handle(req, res) {
       if (KEY && req.headers['x-agent-key'] !== KEY && u.searchParams.get('key') !== KEY) return send(res, 401, { error: 'clave incorrecta' });
       return send(res, 200, run(`(()=>{const p={};S.agents.forEach(a=>a.positions.forEach(x=>{const v=market.price[x.sym];if(v>0)p[x.sym]=v;}));return {t:Date.now(),p};})()`));
     }
+    /* comité de 12 inversores: interpretación de un activo (la app pregunta cada pocos segundos hasta que está lista) */
+    if (req.method === 'GET' && u.pathname === '/agent/comite') {
+      if (KEY && req.headers['x-agent-key'] !== KEY && u.searchParams.get('key') !== KEY) return send(res, 401, { error: 'clave incorrecta' });
+      const k = String(u.searchParams.get('k') || '');
+      if (!/^(BN:[A-Z0-9]{2,20}USDT|AL:[A-Z.]{1,8})$/.test(k)) return send(res, 400, { estado: 'error', motivo: 'activo no válido' });
+      ctx.__ck = k; const a = run('(()=>{const k=__ck;return {k,name:pfMk(k).n,cls:k.startsWith("BN:")?"Cripto":"Acciones",sym:k.startsWith("BN:")?k.slice(3).replace(/USDT$/,""):k.slice(3),cartera:PF_MK.some(m=>m.k===k)};})()');
+      if (!a.cartera) return send(res, 200, { estado: 'error', motivo: 'el comité solo opina de los mercados de la cartera' });
+      a.solo = u.searchParams.get('solo') === '1';
+      return send(res, 200, Object.assign(CM.interpret(a), { comite: CM.status(), inv: CM.INV }));
+    }
     if (req.method === 'GET' && u.pathname === '/agent/state') {
       if (KEY && req.headers['x-agent-key'] !== KEY && u.searchParams.get('key') !== KEY) return send(res, 401, { error: 'clave incorrecta' });
-      const t0 = Date.now(), v = run('exportView()'); v.server = { saved: saveInfo, github: !!TOKEN, gate: (() => { try { return run('({pares:GATE.pairs?Object.keys(GATE.pairs).length:0,err:GATE.err})'); } catch (e) { return null; } })(), alpaca: AL ? { cuenta: AL.acct, err: AL.err, enviadas: AL.sent, fallos: AL.fails, ultimas: AL.last.slice(0, 5), datos: { src: YH.src, why: YH.why, n: YH.n, err: YH.err } } : null, bolsa: { src: YH.src, why: YH.why, n: YH.n, err: YH.err, at: YH.at } }; STATE_MS = Date.now() - t0;
+      const t0 = Date.now(), v = run('exportView()'); v.server = { saved: saveInfo, github: !!TOKEN, gate: (() => { try { return run('({pares:GATE.pairs?Object.keys(GATE.pairs).length:0,err:GATE.err})'); } catch (e) { return null; } })(), alpaca: AL ? { cuenta: AL.acct, err: AL.err, enviadas: AL.sent, fallos: AL.fails, ultimas: AL.last.slice(0, 5), datos: { src: YH.src, why: YH.why, n: YH.n, err: YH.err } } : null, bolsa: { src: YH.src, why: YH.why, n: YH.n, err: YH.err, at: YH.at }, comite: CM.status() }; STATE_MS = Date.now() - t0;
       return send(res, 200, v);
     }
     if (req.method === 'POST' && u.pathname === '/agent/cmd') {
@@ -401,6 +411,18 @@ sandbox.alData = async p => {
   } else if (!AL) yhWarn('sin claves');
   return yhAlData(p);
 };
+/* ---------- comité de 12 inversores (agent/comite.js) ---------- */
+const CM = (() => { try { return require('./comite'); } catch (e) { log('Comité: no se pudo cargar (' + e.message + ')'); return { create: () => ({ interpret: () => ({ estado: 'apagado', motivo: 'no instalado en el servidor' }), shadow: async () => { throw new Error('no instalado'); }, status: () => ({ on: false, err: 'no instalado en el servidor' }), INV: [] }) }; } })().create({ log, daily: async a => {
+  if (a.cls === 'Cripto') { const r = await fetch(`https://data-api.binance.vision/api/v3/klines?symbol=${a.sym}USDT&interval=1d&limit=730`); if (!r.ok) throw new Error('Binance ' + r.status);
+    return (await r.json()).filter(x => +x[6] < Date.now()).map(x => ({ t: +x[0], o: +x[1], h: +x[2], l: +x[3], c: +x[4], v: +x[5] })); }
+  const x = await yhChart(a.sym, 'interval=1d&range=2y', 6 * 3600e3), ts = x.timestamp || [], q = (x.indicators && x.indicators.quote && x.indicators.quote[0]) || {}, out = [];
+  for (let i = 0; i < ts.length; i++) if (q.close && q.close[i] > 0) out.push({ t: ts[i] * 1000, o: q.open[i], h: q.high[i], l: q.low[i], c: q.close[i], v: (q.volume && q.volume[i]) || 0 });
+  return out;
+} });
+/* para la cartera (js/a7.js): votación en sombra de una señal de compra; devuelve solo lo que se guarda */
+sandbox.comiteVoto = async a => { const r = await CM.shadow(a); return { at: r.at, v: Object.fromEntries(r.votos.map(x => [x.id, x.voto === 'a favor' ? 'f' : x.voto === 'en contra' ? 'c' : 'n'])), resumen: r.resumen.slice(0, 400) }; };
+sandbox.comiteNombres = Object.fromEntries(CM.INV.map(x => [x.id, x.n]));
+if (CM.status().on) log('Comité de 12 inversores: activo (' + CM.status().model + ', máximo ' + CM.status().max + ' consultas al día)'); else log('Comité de 12 inversores: apagado (' + CM.status().err + ')');
 async function alCall(method, path, body) {
   const r = await fetch(AL.base + path, { method, headers: AL.h, body: body ? JSON.stringify(body) : undefined });
   const t = await r.text(); let j = null; try { j = JSON.parse(t); } catch (e) { }

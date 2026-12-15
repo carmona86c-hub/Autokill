@@ -4,6 +4,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends git tzdata && r
 # Node 22: trae WebSocket de serie para recibir los precios en directo (el de Debian es el 18 y no lo tiene)
 # se copia de la imagen oficial de Node (verificada por Docker), no de una descarga suelta
 COPY --from=node:22.11.0-bookworm-slim /usr/local/bin/node /usr/local/bin/node
+# npm de la misma imagen: solo para instalar la librería oficial de Claude (comité de 12 inversores) al construir
+COPY --from=node:22.11.0-bookworm-slim /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
 RUN node -e "if(typeof WebSocket!=='function')process.exit(1)"
 RUN pip install --no-cache-dir torch==2.5.1 --index-url https://download.pytorch.org/whl/cpu
 RUN pip install --no-cache-dir "numpy<2.3" pandas einops==0.8.1 huggingface_hub==0.33.1 safetensors tqdm starlette uvicorn
@@ -19,6 +21,8 @@ RUN if [ -f /src/app.py ]; then cp /src/app.py /app/app.py; else cp /src/kronos/
  && mkdir -p /app/web /app/agent \
  && if [ -d /src/js ]; then cp -r /src/js /app/web/js; fi \
  && if [ -f /src/agent/server.js ]; then cp /src/agent/server.js /src/agent/broker.js /app/agent/ 2>/dev/null || cp /src/agent/server.js /app/agent/server.js; fi \
+ && if [ -f /src/agent/comite.js ]; then cp /src/agent/comite.js /src/agent/package.json /app/agent/ && cp /src/agent/package-lock.json /app/agent/ 2>/dev/null; true; fi \
+ && if [ -f /app/agent/package.json ]; then cd /app/agent && node /usr/local/lib/node_modules/npm/bin/npm-cli.js install --omit=dev --no-audit --no-fund && cd /app; fi \
  && rm -rf /src
 # uvicorn sirve la API pública y vigila al agente (Node): si el agente se cae, lo vuelve a arrancar;
 # al apagar, le avisa para que guarde su estado antes de salir

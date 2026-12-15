@@ -231,7 +231,7 @@ async function pfOpen(a,c,id,I,i){
   const P={stopATR:sp.stop,riskPct:r/(T.risk||1),maxPosPct:.3,tpATR:2*sp.stop,maxHold:1e6,trailATR:sp.trail||3};
   const an={sym:k,side:'long',tf:c.tf,price,atr:I.atr[i],score:100,sysName:PF_SYS[c.s].name,pbFill:true};
   const err=openPosRaw(a,an,P);if(err)return err;
-  const p=a.positions.find(x=>x.sym===k&&!x.sys);if(p){p.sys=id;p.hc=p.entry;p.until=Date.now()+3650*864e5;p.sysBars=0;p.krT=(pfOf().act[id]||{}).tb||bars0(c);const q=(pfOf().krSig||{})[id];if(q&&q.t===p.krT)p.krv=q.v;}
+  const p=a.positions.find(x=>x.sym===k&&!x.sys);if(p){p.sys=id;p.hc=p.entry;p.until=Date.now()+3650*864e5;p.sysBars=0;p.krT=(pfOf().act[id]||{}).tb||bars0(c);const q=(pfOf().krSig||{})[id];if(q&&q.t===p.krT)p.krv=q.v;const q2=(pfOf().cmSig||{})[id];if(q2&&q2.t===p.krT)p.cmv=q2.v;}
   return null;
 }
 /* comprueba cada combinación activa con la última vela cerrada */
@@ -247,7 +247,7 @@ async function pfStep(){
       if(p){p.sysBars=(p.sysBars||0)+1;
         if(pfExit(c.s,I,i,sp,p.sysBars))F.act[id]={x:1,t:Date.now()};
         else if(c.s==='T'){p.hc=Math.max(p.hc||p.entry,I.c[i]);const ns=Math.max(p.stop,p.hc-sp.trail*I.atr[i]);if(ns>p.stop){p.stop=ns;syncStop(p);}}
-      }else if(c.on&&!c.off&&pfEntry(c.s,I,i,sp)){F.act[id]={e:1,t:Date.now(),i,tb:last};pfKrAsk(id,c,bars);}
+      }else if(c.on&&!c.off&&pfEntry(c.s,I,i,sp)){F.act[id]={e:1,t:Date.now(),i,tb:last};pfKrAsk(id,c,bars);pfCmAsk(id,c,bars,I,i,sp);}
     }
     const A=F.act[id];if(!A)continue;
     /* la orden se ejecuta en cuanto el mercado está abierto; una entrada caduca si pasa una vela entera sin poder hacerse */
@@ -278,6 +278,41 @@ async function pfKrAsk(id,c,bars,tries=0){
     const a=pfAgent(),p=a&&a.positions.find(q=>q.sys===id&&q.krT===t);if(p)p.krv=v;
     L(null,'info',`Kronos (en sombra) sobre la señal de ${PF_SYS[c.s].name} en ${pfMk(c.k).n} ${c.tf}: ${v} (prevé ${(x.ret*100).toFixed(2).replace('.',',')} % en 6 velas; ${Math.round(x.up*100)} % de sus escenarios al alza). No cambia nada: solo se apunta para ver si acierta.`);
   }catch(e){F.krErr={at:Date.now(),msg:(e&&e.name==='AbortError')?'no responde a tiempo':(e&&e.message)||String(e)};}
+}
+/* ---------- COMITÉ DE 12 INVERSORES EN SOMBRA (15/12) ----------
+   Con cada señal de compra, el servidor pregunta a Claude qué votaría cada uno de 12 estilos de inversión
+   (Buffett, Munger, Graham, Lynch, Fisher, Burry, Ackman, Cathie Wood, Druckenmiller, Soros, Dalio, Livermore).
+   NO decide nada: la compra se hace igual. Los votos se apuntan en la operación y, con 30 cerradas, se mira
+   quién habría evitado pérdidas con sus «en contra». Solo en el servidor (comiteVoto) y con ANTHROPIC_API_KEY. */
+const CM_N=()=>typeof comiteNombres==='object'&&comiteNombres?comiteNombres:{};
+async function pfCmAsk(id,c,bars,I,i,sp){
+  if(typeof comiteVoto!=='function'||!bars||!bars.length)return;
+  const F=pfOf(),t=bars[bars.length-1].t,pr=I.c[i],atr=I.atr[i],stop=pr-sp.stop*atr,m=pfMk(c.k),f=x=>px(x);
+  const sal={T:'sale cuando la media de 20 cruza bajo la de 50 o salta el stop móvil de 3 ATR',R:'sale al cerrar sobre la media de 5 o a las 10 velas',B:'sale al cerrar bajo el mínimo de las 20 velas anteriores'}[c.s];
+  const signal=`sistema «${PF_SYS[c.s].name}» (${PF_SYS[c.s].desc}) en velas de ${c.tf}: compra a ${f(pr)} con stop en ${f(stop)} (${((1-stop/pr)*100).toFixed(1).replace('.',',')} % por debajo); ${sal}. Arriesga como mucho un 1 % del capital.`;
+  try{
+    const r=await comiteVoto({k:c.k,name:m.n,cls:c.k.startsWith('BN:')?'Cripto':'Acciones',sym:c.k.startsWith('BN:')?c.k.slice(3).replace(/USDT$/,''):c.k.slice(3),signal});
+    const vs=Object.values(r.v),nf=vs.filter(x=>x==='f').length,nc=vs.filter(x=>x==='c').length,nn=vs.length-nf-nc,N=CM_N();
+    F.cmSig=F.cmSig||{};F.cmSig[id]={t,v:r.v,at:Date.now()};
+    for(const k in F.cmSig)if(Date.now()-(F.cmSig[k].at||0)>30*864e5)delete F.cmSig[k];
+    const a=pfAgent(),p=a&&a.positions.find(q=>q.sys===id&&q.krT===t);if(p)p.cmv=r.v;
+    const who=x=>Object.entries(r.v).filter(([k,v])=>v===x).map(([k])=>(N[k]||k).split(' ').pop()).join(', ');
+    L(null,'info',`Comité de 12 (en sombra) sobre la señal de ${PF_SYS[c.s].name} en ${m.n} ${c.tf}: ${nf} a favor${nf?' ('+who('f')+')':''}, ${nc} en contra${nc?' ('+who('c')+')':''}, ${nn} neutral. ${r.resumen} No cambia nada: solo se apunta para ver quién acierta.`);
+  }catch(e){F.cmErr={at:Date.now(),msg:(e&&e.message)||String(e)};}
+}
+/* con 30 operaciones cerradas con votos (y luego cada 30 más): quién habría evitado pérdidas con sus «en contra» */
+function pfCmStats(){
+  const H=(typeof histOf==='function'?histOf():[]).filter(x=>x.sys&&x.cmv),R=x=>x.Rt!=null?x.Rt:x.R,avg=L2=>{const rs=L2.map(R).filter(v=>v!=null);return {n:rs.length,exp:rs.length?rs.reduce((a,b)=>a+b,0)/rs.length:0};};
+  const inv=Object.keys(CM_N()).length?Object.keys(CM_N()):[...new Set(H.flatMap(x=>Object.keys(x.cmv)))];
+  const per=inv.map(id=>({id,no:avg(H.filter(x=>x.cmv[id]==='c')),si:avg(H.filter(x=>x.cmv[id]!=='c'))}));
+  const may=x=>{const v=Object.values(x.cmv);return v.filter(y=>y==='c').length>v.filter(y=>y==='f').length;};
+  return {n:H.length,per,may:{no:avg(H.filter(may)),si:avg(H.filter(x=>!may(x)))}};
+}
+function pfCmJudge(){
+  const F=pfOf(),k=pfCmStats();if(k.n<30||k.n<(F.cmDone||0)+30)return;F.cmDone=k.n;
+  const f=x=>(x>=0?'+':'')+x.toFixed(2).replace('.',',')+'R',N=CM_N();
+  const good=k.per.filter(x=>x.no.n>=5&&x.no.exp<0&&x.no.exp<x.si.exp-.3).sort((a,b)=>a.no.exp-b.no.exp);
+  L(null,'evolve',`Comité de 12 en sombra · balance de ${k.n} operaciones. Cuando la mayoría votaba «en contra» (${k.may.no.n}) salieron de media ${f(k.may.no.exp)}; el resto (${k.may.si.n}) ${f(k.may.si.exp)}. ${good.length?'Sus «en contra» habrían evitado pérdidas: '+good.map(x=>`${N[x.id]||x.id} (${x.no.n} veces, ${f(x.no.exp)} frente a ${f(x.si.exp)})`).join('; ')+'. Esos podrían pasar a filtrar compras: decídelo tú.':'Ninguno ha demostrado todavía que sus «en contra» eviten pérdidas: mejor no usarlos para decidir.'}`);
 }
 /* cuántas operaciones cerradas tienen opinión de Kronos y cómo salieron según lo que dijo */
 function pfKrStats(){
@@ -347,7 +382,8 @@ const pfHide=(a,fn)=>{const sys=a.positions.filter(p=>p.sys);if(!sys.length)retu
 {const k0=krExit;krExit=function(a){return pfHide(a,()=>k0(a));};}
 {const c7=closePos;closePos=function(a,p,reason,at,user){const sys=p&&p.sys,r=c7.apply(this,arguments);
   if(sys){const c=a.closed[0];if(c&&c.sym===p.sym)c.sys=sys;const h=S.hist&&S.hist[0];if(h&&h.sym===p.sym&&!h.sys)h.sys=sys;
-    const kv=p.krv||((pfOf().krSig||{})[sys]&&pfOf().krSig[sys].t===p.krT?pfOf().krSig[sys].v:null);if(kv&&h&&h.sym===p.sym){h.krv=kv;try{pfKrJudge();}catch(e){}}}return r;};}
+    const kv=p.krv||((pfOf().krSig||{})[sys]&&pfOf().krSig[sys].t===p.krT?pfOf().krSig[sys].v:null);if(kv&&h&&h.sym===p.sym){h.krv=kv;try{pfKrJudge();}catch(e){}}
+    const cv=p.cmv||((pfOf().cmSig||{})[sys]&&pfOf().cmSig[sys].t===p.krT?pfOf().cmSig[sys].v:null);if(cv&&h&&h.sym===p.sym){h.cmv=cv;try{pfCmJudge();}catch(e){}}}return r;};}
 
 /* ---------- tarjeta en el Panel ---------- */
 function pfCard(){
@@ -361,6 +397,7 @@ function pfCard(){
   <p class="note">${on.length} de ${C.length} combinaciones han pasado las 6 pruebas de robustez y operan (riesgo ${(r*100).toFixed(2).replace('.',',')} % por operación cada una). Validado ${new Date(F.at).toLocaleDateString('es-ES')}; se repite cada semana.${F.run?` Revalidando (${F.run.done}/${F.run.tot})…`:''}</p>
   ${on.length?`<div style="overflow-x:auto"><table class="tbl"><tr><th>Sistema</th><th>Mercado</th><th>Velas</th><th>Op. prueba</th><th>Factor</th><th>Media</th><th>Últ. 30 %</th><th>En vivo</th><th>Estado</th></tr>${on.map(row).join('')}</table></div>`:'<p class="note">Ninguna combinación ha pasado todas las pruebas: con estos datos no hay un sistema fiable y el bot no opera. Es lo correcto: mejor quieto que perdiendo.</p>'}
   ${pfKrUrl()?(()=>{const k=pfKrStats(),f=x=>(x>=0?'+':'')+x.toFixed(2).replace('.',',')+'R';return `<p class="note">🔮 <b>Kronos en sombra</b> (opina, no decide): ${k.n} de 30 operaciones cerradas con su opinión.${k.n?` Cuando decía «en contra»: ${k.no.n} · ${f(k.no.exp)}; el resto: ${k.si.n} · ${f(k.si.exp)}.`:''}${F.krErr&&Date.now()-F.krErr.at<6*3600e3?' Última consulta fallida: '+esc(F.krErr.msg)+'.':''}</p>`;})():''}
+  ${typeof SRV!=='undefined'&&SRV.comite&&SRV.comite.on||F.cmSig?(()=>{const k=pfCmStats(),f=x=>(x>=0?'+':'')+x.toFixed(2).replace('.',',')+'R';return `<p class="note">🏛️ <b>Comité de 12 inversores en sombra</b> (votan, no deciden): ${k.n} de 30 operaciones cerradas con sus votos.${k.n?` Con mayoría «en contra»: ${k.may.no.n} · ${f(k.may.no.exp)}; el resto: ${k.may.si.n} · ${f(k.may.si.exp)}.`:''}${F.cmErr&&Date.now()-F.cmErr.at<6*3600e3?' Última consulta fallida: '+esc(F.cmErr.msg)+'.':''}</p>`;})():''}
   <details><summary class="note">Las ${bad} descartadas y por qué</summary>${C.filter(c=>!c.on).map(c=>`<p class="note">${PF_SYS[c.s].name} · ${esc(pfMk(c.k).n)} · ${c.tf}: ${esc((c.why||[]).join('; '))}</p>`).join('')}</details>
   <details><summary class="note">Cómo funciona</summary><p class="note">Tres sistemas simples que funcionan en momentos distintos: ${Object.values(PF_SYS).map(s=>`<b>${s.name}</b>: ${s.desc}`).join('. ')}. Pruebas que debe pasar cada uno con velas reales (2 años en 1 h, 5 en 4 h) y costes reales: 30 operaciones o más; factor de beneficio 1,15 o más; gana también en el último 30 % del tiempo; gana en 3 de 4 periodos; sigue ganando con parámetros un 20 % distintos; y la ganancia media es positiva en el 90 % de 1.000 remuestreos. En vivo, si uno va peor de lo que daban sus pruebas, se aparta solo.</p></details></div>`;
 }

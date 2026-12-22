@@ -14,8 +14,10 @@
 - La app (PWA) es `index.html` + `js/a1.js`…`js/a8.js`. El servidor 24/7 (`agent/server.js`) carga esos mismos
   archivos en una caja de arena (vm) y corre en Render (https://autokill.onrender.com) dentro de la imagen
   `kronos/Dockerfile`, vigilado por `kronos/app.py`.
-- El servidor guarda su estado en la rama `estado` (`agent.json`): se puede leer con
-  `git fetch origin estado && git show FETCH_HEAD:agent.json` para auditar qué hace el bot.
+- El servidor guarda su estado en la rama `estado` (`agent.json.gz`, comprimido, cada 30 min y en cada compra/venta):
+  se puede leer con `git fetch origin estado && git show FETCH_HEAD:agent.json.gz | gunzip` para auditar qué hace el bot.
+- Render (plan gratis) da **5 GB de datos de salida al mes**; si se pasan, suspende el servicio (pasó el 20/12/2026 porque
+  se subía el estado sin comprimir, 1,8 MB cada 10 min). Antes de añadir algo que envíe datos a menudo, calcular cuánto gasta.
 - La salud del servidor sale en los registros del flujo de GitHub «Mantener despierto el servidor».
 - **No arrancar `agent/server.js` en local con `GITHUB_TOKEN` puesto**: podría sobrescribir el estado real.
   Para probar: `env -u GITHUB_TOKEN AGENT_PORT=7123 WEB_DIR=$PWD/js node agent/server.js`.

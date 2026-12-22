@@ -10,6 +10,7 @@ const path = require('path');
 const http = require('http');
 const vm = require('vm');
 const crypto = require('crypto');
+const zlib = require('zlib');
 
 const WEB = process.env.WEB_DIR || path.join(__dirname, '..', 'js');
 const PORT = +(process.env.AGENT_PORT || 7000);
@@ -17,9 +18,10 @@ const KEY = process.env.AGENT_KEY || '';
 const TOKEN = process.env.GITHUB_TOKEN || '';
 const REPO = process.env.GITHUB_REPO || 'carmona86c-hub/Autokill';
 const BRANCH = process.env.STATE_BRANCH || 'estado';
-const FILE = 'agent.json';
+const FILE = 'agent.json.gz';   /* comprimido: ocupa ~8 veces menos. Render (plan gratis) solo da 5 GB de datos de salida al mes */
+const OLD_FILE = 'agent.json';  /* formato anterior, sin comprimir: solo se lee si aún no existe el comprimido */
 const LS_KEY = 'automaton.app.real.v1';
-const SAVE_MS = +(process.env.SAVE_MS || 10 * 60e3);
+const SAVE_MS = +(process.env.SAVE_MS || 30 * 60e3);  /* cada 30 min (las compras y ventas se guardan al momento) */
 const log = (...a) => console.log(new Date().toISOString(), ...a);
 const SELF_ORIGIN = (process.env.RENDER_EXTERNAL_URL || process.env.SELF_URL || '').replace(/\/+$/, '');
 
@@ -68,7 +70,7 @@ const run = code => vm.runInContext(code, ctx);
 /* ---------- guardado en GitHub ---------- */
 const GH = (process.env.GITHUB_API || 'https://api.github.com') + '/repos/' + REPO;
 const gh = (p, o = {}) => fetch(GH + p, Object.assign({}, o, { headers: Object.assign({ Authorization: 'Bearer ' + TOKEN, 'User-Agent': 'automaton-agent', 'X-GitHub-Api-Version': '2022-11-28' }, o.headers || {}) }));
-let fileSha = null, lastSaved = '', saveInfo = { at: 0, ok: null, err: null };
+let fileSha = null, oldSha = null, lastSaved = '', saveInfo = { at: 0, ok: null, err: null };
 async function ensureBranch() {
   const r = await gh('/git/ref/heads/' + BRANCH);
   if (r.ok) return;
@@ -82,13 +84,22 @@ async function loadRemote() {
   try {
     await ensureBranch();
     const m = await gh('/contents/' + FILE + '?ref=' + BRANCH);
-    if (m.status === 404) return null;
-    if (!m.ok) throw new Error('GitHub ' + m.status);
-    fileSha = (await m.json()).sha;
-    const raw = await gh('/contents/' + FILE + '?ref=' + BRANCH, { headers: { Accept: 'application/vnd.github.raw' } });
-    const txt = await raw.text();
-    lastSaved = txt;
-    return txt;
+    if (m.ok) {
+      fileSha = (await m.json()).sha;
+      const raw = await gh('/contents/' + FILE + '?ref=' + BRANCH, { headers: { Accept: 'application/vnd.github.raw' } });
+      if (!raw.ok) throw new Error('GitHub ' + raw.status);
+      const txt = zlib.gunzipSync(Buffer.from(await raw.arrayBuffer())).toString('utf8');
+      lastSaved = txt;
+      return txt;
+    }
+    if (m.status !== 404) throw new Error('GitHub ' + m.status);
+    /* aún no hay comprimido: se lee el formato antiguo (la próxima vez que se guarde, ya se guarda comprimido y se borra este) */
+    const o = await gh('/contents/' + OLD_FILE + '?ref=' + BRANCH);
+    if (o.status === 404) return null;
+    if (!o.ok) throw new Error('GitHub ' + o.status);
+    oldSha = (await o.json()).sha;
+    const raw = await gh('/contents/' + OLD_FILE + '?ref=' + BRANCH, { headers: { Accept: 'application/vnd.github.raw' } });
+    return await raw.text();
   } catch (e) { saveInfo.err = 'carga: ' + e.message; log('No se pudo cargar el estado de GitHub:', e.message); return null; }
 }
 async function saveRemote(force) {
@@ -100,7 +111,7 @@ async function saveRemote(force) {
   const txt = JSON.stringify(s, (k, v) => typeof v === 'number' && !Number.isInteger(v) && isFinite(v) ? +v.toPrecision(10) : v);
   if (!force && txt === lastSaved) return;
   try {
-    const body = { message: 'estado del agente ' + new Date().toISOString(), content: Buffer.from(txt).toString('base64'), branch: BRANCH };
+    const body = { message: 'estado del agente ' + new Date().toISOString(), content: zlib.gzipSync(Buffer.from(txt), { level: 9 }).toString('base64'), branch: BRANCH };
     if (fileSha) body.sha = fileSha;
     let r = await gh('/contents/' + FILE, { method: 'PUT', body: JSON.stringify(body) });
     if (r.status === 409 || r.status === 422) {  /* sha desfasado: se vuelve a leer y se reintenta una vez */
@@ -109,6 +120,10 @@ async function saveRemote(force) {
     if (!r.ok) throw new Error('GitHub ' + r.status + ' ' + (await r.text()).slice(0, 120));
     fileSha = (await r.json()).content.sha; lastSaved = txt;
     saveInfo = { at: Date.now(), ok: true, err: null };
+    if (oldSha) {  /* se borra el agent.json antiguo para que nadie lea un estado viejo */
+      const d = await gh('/contents/' + OLD_FILE, { method: 'DELETE', body: JSON.stringify({ message: 'el estado pasa a agent.json.gz (comprimido)', sha: oldSha, branch: BRANCH }) }).catch(() => null);
+      if (d && (d.ok || d.status === 404)) { oldSha = null; log('Estado antiguo agent.json borrado: ahora se guarda comprimido.'); }
+    }
   } catch (e) { saveInfo = { at: Date.now(), ok: false, err: e.message }; log('No se pudo guardar en GitHub:', e.message); }
 }
 

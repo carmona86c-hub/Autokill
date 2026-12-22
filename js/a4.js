@@ -64,7 +64,7 @@ async function tick(manual){
 function schedule(){
   clearTimeout(timer);
   const open=S.agents.some(a=>a.positions.length),act=S.running&&alive().length>0;
-  timer=setTimeout(()=>tick(false),REM.on?(document.visibilityState==='hidden'?60000:15000):open?5000:market.err?10000:act?15000:30000);
+  timer=setTimeout(()=>tick(false),REM.on?(document.visibilityState==='hidden'?180000:30000):open?5000:market.err?10000:act?15000:30000);
 }
 
 /* ---------- pantalla encendida ---------- */
